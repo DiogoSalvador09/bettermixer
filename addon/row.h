@@ -38,7 +38,7 @@ struct Row : std::enable_shared_from_this<Row> {
     double top = 100;                 // highest percent this slider offers
     // Held directly. A weak reference to an element without event handlers can
     // go dead while the element is still on screen. The other weak ones have some.
-    XC::TextBlock number{nullptr}, delay{nullptr};
+    XC::TextBlock number{nullptr};
     bool main = false;                // the PC's own volume, not an app's
 
     std::wstring Label() const {
@@ -83,7 +83,6 @@ struct Row : std::enable_shared_from_this<Row> {
                 ? winrt::Windows::UI::Color{255, 196, 43, 28} : winrt::Windows::UI::Color{255, 255, 153, 164}));
             else if (auto v = value.get()) t.Foreground(v.Foreground());
         }
-        if (delay) delay.Visibility(loud ? X::Visibility::Visible : X::Visibility::Collapsed);
     }
 
     void Hint(bool cannot_boost) {
@@ -91,7 +90,7 @@ struct Row : std::enable_shared_from_this<Row> {
             hint = cannot_boost;
             XC::ToolTipService::SetToolTip(v, winrt::box_value(cannot_boost
                 ? L"This app can't go past 100%: Windows won't let its sound be captured"
-                : top > 100 ? L"Type a volume, up to 300. Past 100% adds about 50 ms of delay" : L"Type a volume"));
+                : top > 100 ? L"Type a volume, up to 300" : L"Type a volume"));
         }
     }
 
@@ -241,21 +240,11 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
     v.Background(X::Media::SolidColorBrush(winrt::Windows::UI::Colors::Transparent()));
     v.BorderThickness({0, 0, 0, 0});
     v.MinWidth(0);
-    XC::StackPanel lines;
-    XC::TextBlock number, delay;
+    XC::TextBlock number;
     number.FontSize(12);
-    number.HorizontalAlignment(X::HorizontalAlignment::Right);
     // Text made in code is black by default, even on a dark panel.
     number.Foreground(v.Foreground());
-    delay.Foreground(v.Foreground());
-    delay.FontSize(9);
-    delay.Opacity(0.7);
-    delay.Text(L"+50 ms");
-    delay.HorizontalAlignment(X::HorizontalAlignment::Right);
-    delay.Visibility(X::Visibility::Collapsed);
-    lines.Children().Append(number);
-    lines.Children().Append(delay);
-    v.Content(lines);
+    v.Content(number);
     XC::Grid::SetColumn(v, 1);
     host.Children().Append(v);
 
@@ -264,7 +253,6 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
     row->slider = s;
     row->value = v;
     row->number = number;
-    row->delay = delay;
     row->Hint(false);
     row->ui = native.Dispatcher();
     row->timer = X::DispatcherTimer();

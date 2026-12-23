@@ -58,7 +58,7 @@ This is an early version, tested on one PC.
 | **Type a number** | Click the percentage and enter a value such as `0.3`. |
 | **Fine steps** | The arrow keys move in small steps that get finer as you go lower. The mouse wheel does the same on the main volume. |
 | **Remembers each app** | An app gets its level back when it opens again. |
-| **Processes only what it must** | At 100% or below it only sets Windows' own volume. A boosted app shows **+50 ms**, the delay the boost adds. |
+| **Processes only what it must** | At 100% or below it only sets Windows' own volume. A boosted app's number turns red. |
 | **Light** | About 7 MB of memory and close to no CPU while idle. See [Resource use](#resource-use). |
 
 ## Requirements
@@ -143,6 +143,8 @@ Measured on one Windows 11 23H2 PC with seven apps in the mixer. CPU is a share 
 
 - A Windows update can change the mixer and stop the sliders from appearing until this project is updated.
 - How low the main volume really goes depends on the sound device. One device used in testing barely got quieter below 0.5%. App sliders don't have this limit.
+- A boosted app plays about 50 ms late. You are unlikely to notice it in videos, but avoid boosting a fast-paced game.
+- Boosted sound had two breaks of 5 to 10 ms in about six minutes of testing. The cause isn't known yet.
 - System sounds and the main volume can't be boosted.
 - If a boosted app is opened while BetterMixer isn't running, it can start at 1%. Start BetterMixer, or raise the app in the mixer.
 - Recording software that captures a boosted app directly gets the turned-down sound.
