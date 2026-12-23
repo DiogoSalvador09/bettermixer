@@ -9,7 +9,8 @@ static void Same(const wchar_t* got, const wchar_t* want) {
 }
 int main() {
     using namespace scale;
-    Near("left", ToPercent(0), 0.01); Near("stop 1", ToPercent(0.25), 1); Near("right", ToPercent(1), 100);
+    Near("left", ToPercent(0), 0.01); Near("stop 1", ToPercent(kQuiet), 1); Near("halfway", ToPercent((1 + kQuiet) / 2), 50.5);
+    Near("even", ToPosition(60) - ToPosition(50), ToPosition(20) - ToPosition(10)); Near("right", ToPercent(1), 100);
     for (double x = 0; x <= 1; x += 0.001) Near("round trip", ToPosition(ToPercent(x)), x);
     Near("up .01", Step(0.01, 1), 0.02); Near("up .1", Step(0.1, 1), 0.15); Near("up .33", Step(0.33, 1), 0.35);
     Near("up .95", Step(0.95, 1), 1); Near("up 1", Step(1, 1), 2); Near("up 100", Step(100, 1), 100);

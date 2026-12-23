@@ -5,21 +5,22 @@
 #include <optional>
 #include <string>
 
-// Slider position (0..1) to volume percent and back. The first quarter covers
-// 0.01% to 1%, so tiny changes are easy to hit.
+// Slider position (0..1) to volume percent and back. The first part covers
+// 0.01% to 1%, so tiny changes are easy to hit. From 1% up it is evenly spaced,
+// like the Windows slider.
 namespace scale {
-constexpr double kMin = 0.01, kMax = 100.0, kQuiet = 0.25;
+constexpr double kMin = 0.01, kMax = 100.0, kQuiet = 0.15;
 
 inline double ToPercent(double x) {
     x = std::clamp(x, 0.0, 1.0);
-    return x < kQuiet ? kMin * std::pow(1.0 / kMin, x / kQuiet) : std::pow(kMax, (x - kQuiet) / (1 - kQuiet));
+    return x < kQuiet ? kMin * std::pow(1.0 / kMin, x / kQuiet) : 1 + (kMax - 1) * (x - kQuiet) / (1 - kQuiet);
 }
 
 inline double ToPosition(double p) {
     if (p <= kMin) return 0;
     if (p >= kMax) return 1;
     return p < 1 ? kQuiet * std::log(p / kMin) / std::log(1.0 / kMin)
-                 : kQuiet + (1 - kQuiet) * std::log(p) / std::log(kMax);
+                 : kQuiet + (1 - kQuiet) * (p - 1) / (kMax - 1);
 }
 
 // Rounded to what the label can show.

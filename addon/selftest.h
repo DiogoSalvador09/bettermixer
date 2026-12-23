@@ -25,8 +25,8 @@ inline void SelfTest(std::shared_ptr<Row> const& row) {
             switch ((*step)++) {
                 case 0: s.StartBringIntoView(); say(L"start"); break;
                 case 1: s.Value(0); say(L"far left"); break;
-                case 2: s.Value(125); say(L"1/8 along"); break;
-                case 3: s.Value(245); say(L"near 1% stop"); break;
+                case 2: s.Value(scale::kQuiet * kTicks / 2); say(L"half of quiet"); break;
+                case 3: s.Value(scale::kQuiet * kTicks - 5); say(L"near 1% stop"); break;
                 case 4: s.Value(700); say(L"position 700"); break;
                 case 5: row->Choose(scale::Step(row->percent, 1)); say(L"one step up"); break;
                 case 6: type(L"180", true); say(L"typed 180"); break;
