@@ -110,7 +110,9 @@ fn delays(full: f32) -> Vec<f32> {
             let first = (from..p - 14).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap();
             // The loudest spot must be a peak, not the edge of where we look.
             let peak = first > from && first < p - 15;
-            if peak && v[first] > orig * 0.4 && v[first] < orig * 3.0 {
+            // Other sound on the PC can drown out the faint original.
+            let quiet = median(&v[p - 180..p - 100]) < orig * 0.3;
+            if peak && quiet && v[first] > orig * 0.4 && v[first] < orig * 3.0 {
                 delays.push((p - first) as f32);
             }
             i = p + 100;
@@ -222,16 +224,24 @@ fn main() {
 
     // Added delay, from the faint original to the boosted copy.
     let mut delays = vec![];
-    for _ in 0..4 {
+    for _ in 0..6 {
         let t = tone(&["30", "bursts"]);
         ask("SET\t200");
         wait(500);
-        delays.extend(self::delays(full));
+        // The delay is fixed for as long as a boost runs, so take the middle one.
+        let d = self::delays(full);
+        if d.len() > 1 {
+            delays.push(median(&d));
+        }
         ask("SET\t100");
         seen(t);
     }
     let most = delays.iter().copied().fold(0.0, f32::max);
-    r.check(delays.len() > 8 && most <= 60.0, format!("added delay {} to {most} ms over {} bursts", delays.iter().copied().fold(999.0, f32::min), delays.len()));
+    if delays.len() < 3 {
+        r.check(false, format!("added delay: too much other sound to measure ({} of 6 boosts)", delays.len()));
+    } else {
+        r.check(most <= 60.0, format!("added delay in ms, one per boost: {delays:?}"));
+    }
 
     let _ = main.kill();
     let _ = std::fs::remove_dir_all(home());
