@@ -97,12 +97,66 @@ impl Report {
     }
 }
 
+/// Added delay in ms, from the faint original to the boosted copy.
+fn delays(full: f32) -> Vec<f32> {
+    let mut delays = vec![];
+    let v = listen(2600);
+    let orig = full * 0.01;
+    let mut i = 200;
+    while i + 5 < v.len() {
+        if v[i] > full * 1.2 {
+            let p = (i..i + 5).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap();
+            let from = p - 90;
+            let first = (from..p - 8).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap();
+            if v[first] > orig * 0.4 && v[first] < orig * 3.0 {
+                delays.push((p - first) as f32);
+            }
+            i = p + 100;
+        }
+        i += 1;
+    }
+    delays
+}
+
+/// Whether bursts, which leave the app every 500 ms, still arrive on time when
+/// BetterMixer starts and sets a volume of 100% or below.
+fn check_untouched(r: &mut Report) {
+    let t = tone(&["30", "bursts"]);
+    let later = std::thread::spawn(|| {
+        wait(2500);
+        let c = app();
+        for p in [80, 60, 100] {
+            ask(&format!("SET\t{p}"));
+            wait(1000);
+        }
+        c
+    });
+    let v = listen(6500);
+    let top = v.iter().copied().fold(0.0, f32::max);
+    let mut at: Vec<usize> = vec![];
+    let mut i = 0;
+    while i + 8 < v.len() {
+        if v[i] > top * 0.3 {
+            at.push((i..i + 8).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap());
+            i += 100;
+        }
+        i += 1;
+    }
+    let first = at[0];
+    let off = at.iter().enumerate().map(|(k, a)| (*a as i64 - first as i64 - 500 * k as i64).abs()).max().unwrap();
+    r.check(at.len() > 10 && off <= 1, format!("100% and below: {} bursts, moved by at most {off} ms", at.len()));
+    let _ = later.join().unwrap().kill();
+    seen(t);
+}
+
 fn main() {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let _ = std::fs::remove_dir_all(home());
     let mut r = Report(0);
     let marks = home().join("BetterMixer").join("boosted.json");
     let marked = || std::fs::read_to_string(&marks).is_ok_and(|s| s.contains("testtone"));
+
+    check_untouched(&mut r);
 
     // How loud 100% is, then each boosted level against it.
     let mut main = app();
@@ -170,21 +224,7 @@ fn main() {
         let t = tone(&["30", "bursts"]);
         ask("SET\t200");
         wait(500);
-        let v = listen(2600);
-        let orig = full * 0.01;
-        let mut i = 200;
-        while i + 5 < v.len() {
-            if v[i] > full * 1.2 {
-                let p = (i..i + 5).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap();
-                let from = p - 90;
-                let first = (from..p - 15).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap();
-                if v[first] > orig * 0.4 && v[first] < orig * 3.0 {
-                    delays.push((p - first) as f32);
-                }
-                i = p + 100;
-            }
-            i += 1;
-        }
+        delays.extend(self::delays(full));
         ask("SET\t100");
         seen(t);
     }
