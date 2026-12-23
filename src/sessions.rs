@@ -1,7 +1,7 @@
 //! Windows audio sessions: listing them, naming them, setting their volume.
 use crate::server::Shared;
-use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, PROPERTYKEY};
@@ -60,8 +60,13 @@ fn exe_of(pid: u32) -> Option<String> {
     }
 }
 
-/// The program's own description, such as "Brave Browser".
+/// The program's own description, such as "Brave Browser". Read from disk once.
 fn description(exe: &str) -> Option<String> {
+    static KNOWN: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
+    KNOWN.lock().unwrap().entry(exe.to_string()).or_insert_with(|| read_description(exe)).clone()
+}
+
+fn read_description(exe: &str) -> Option<String> {
     unsafe {
         let path = HSTRING::from(exe);
         let size = GetFileVersionInfoSizeW(&path, None);

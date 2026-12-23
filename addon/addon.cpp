@@ -65,8 +65,17 @@ struct Addon : winrt::implements<Addon, IObjectWithSite, IVisualTreeServiceCallb
         if (!tree) return E_NOINTERFACE;
         // Advising from this thread can deadlock with the UI thread.
         std::thread([self = get_strong(), tree] {
-            [[maybe_unused]] HRESULT hr = tree->AdviseVisualTreeChange(self.get());
-            Log(L"attached %08X", (unsigned)hr);
+            // Refused while the panel isn't ready, so keep asking.
+            for (int i = 0;; i++) {
+                HRESULT hr = tree->AdviseVisualTreeChange(self.get());
+                if (i == 0 || SUCCEEDED(hr)) Log(L"attached %08X on try %d", (unsigned)hr, i + 1);
+                if (SUCCEEDED(hr)) {
+                    // Tells the background app we are really in. Goes away with the panel.
+                    CreateEventW(nullptr, TRUE, TRUE, L"past100-attached");
+                    return;
+                }
+                Sleep(i < 40 ? 100 : 1000);
+            }
         }).detach();
         return S_OK;
     }
@@ -89,7 +98,7 @@ struct Addon : winrt::implements<Addon, IObjectWithSite, IVisualTreeServiceCallb
                 Guard([&] {
                     [[maybe_unused]] auto row = AttachRow(s, main);
 #ifdef PAST100_LOG
-                    if (row) SelfTest(row);
+                    if (row) { Log(L"rows alive %d", Row::alive); SelfTest(row); }
 #endif
                 });
             });

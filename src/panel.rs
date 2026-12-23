@@ -1,7 +1,7 @@
 //! Loads the add-on into the Windows panel that hosts the mixer, and again
 //! whenever that panel restarts.
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{CloseHandle, ERROR_NOT_FOUND};
+use windows::Win32::Foundation::{CloseHandle, ERROR_NOT_FOUND, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
@@ -42,24 +42,36 @@ fn host_pid() -> Option<u32> {
     }
 }
 
-fn already_loaded(pid: u32) -> bool {
-    unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid) else { return false };
-        let mut e = MODULEENTRY32W { dwSize: size_of::<MODULEENTRY32W>() as u32, ..Default::default() };
-        let mut found = false;
-        let mut more = Module32FirstW(snap, &mut e).is_ok();
-        while more && !found {
-            found = text(&e.szModule).eq_ignore_ascii_case(ADDON);
-            more = Module32NextW(snap, &mut e).is_ok();
+/// Whether the add-on is truly working in the panel. A load can report success
+/// and still be dropped if the panel was only just starting, so ask the add-on.
+fn attached(signal: &HSTRING) -> bool {
+    unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, signal) }.map(|h| unsafe { CloseHandle(h) }).is_ok()
+}
+
+/// Keeps loading until the add-on answers. False if the panel closed first.
+fn attach(init: Init, pid: u32, host: HANDLE, dll: &HSTRING, signal: &HSTRING, retry: Duration) -> bool {
+    loop {
+        if attached(signal) {
+            return true;
         }
-        let _ = CloseHandle(snap);
-        found
+        // While the panel sleeps this fails, and works once it is opened.
+        if load(init, pid, dll) {
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(50));
+                if attached(signal) {
+                    return true;
+                }
+            }
+        }
+        if unsafe { WaitForSingleObject(host, retry.as_millis() as u32) } == WAIT_OBJECT_0 {
+            return false;
+        }
     }
 }
 
 fn load(init: Init, pid: u32, dll: &HSTRING) -> bool {
     // Each program watching a panel needs its own connection number.
-    for i in 1..=50 {
+    for i in 1..=10 {
         let name = HSTRING::from(format!("VisualDiagConnection{i}"));
         let hr = unsafe { init(PCWSTR(name.as_ptr()), pid, PCWSTR::null(), PCWSTR(dll.as_ptr()), CLSID, PCWSTR::null()) };
         if hr != ERROR_NOT_FOUND.to_hresult() {
@@ -75,32 +87,33 @@ pub fn keep_loaded() {
         return;
     };
     let dll = HSTRING::from(dll.as_os_str());
+    let Some(sid) = crate::server::shell_sid() else { return };
+    let signal = HSTRING::from(format!(r"AppContainerNamedObjects\{sid}\past100-attached"));
     let init: Init = unsafe {
         let Ok(xaml) = LoadLibraryExW(w!("Windows.UI.Xaml.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else { return };
         let Some(f) = GetProcAddress(xaml, s!("InitializeXamlDiagnosticsEx")) else { return };
         std::mem::transmute(f)
     };
+    // Test builds can look faster, to load as early as possible.
+    let fast = cfg!(debug_assertions) && std::env::var_os("PAST100_EARLY").is_some();
+    let retry = Duration::from_millis(if fast { 10 } else { 500 });
     let mut quick_deaths = 0;
     // Three quick crashes in a row and we stop: a working panel matters more.
     while quick_deaths < 3 {
-        let ready = host_pid().and_then(|pid| unsafe {
-            let h = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-            if already_loaded(pid) || load(init, pid, &dll) {
-                return Some(h);
-            }
-            let _ = CloseHandle(h);
-            None
+        let host = host_pid().and_then(|pid| {
+            let access = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+            unsafe { OpenProcess(access, false, pid) }.ok().map(|h| (pid, h))
         });
-        let Some(host) = ready else {
-            std::thread::sleep(Duration::from_secs(2));
+        let Some((pid, host)) = host else {
+            std::thread::sleep(retry);
             continue;
         };
         let start = Instant::now();
+        let worked = attach(init, pid, host, &dll, &signal, retry);
         unsafe {
             WaitForSingleObject(host, INFINITE);
             let _ = CloseHandle(host);
         }
-        quick_deaths = if start.elapsed() < Duration::from_secs(15) { quick_deaths + 1 } else { 0 };
-        std::thread::sleep(Duration::from_secs(1));
+        quick_deaths = if worked && start.elapsed() < Duration::from_secs(15) { quick_deaths + 1 } else { 0 };
     }
 }

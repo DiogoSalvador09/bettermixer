@@ -30,6 +30,11 @@ struct Row : std::enable_shared_from_this<Row> {
     ULONGLONG touched = 0;            // when the user last changed it
     int misses = 0;
 
+#ifdef PAST100_LOG
+    static inline int alive = 0;
+    Row() { ++alive; }
+    ~Row() { --alive; }
+#endif
     bool main = false;                // the PC's own volume, not an app's
 
     std::wstring Label() const {

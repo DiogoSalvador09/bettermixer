@@ -7,6 +7,7 @@ use crate::sessions::{self, Session};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::io::{FromRawHandle, IntoRawHandle, OwnedHandle};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, LocalFree};
@@ -30,11 +31,29 @@ fn percent(s: &str) -> Option<f64> {
 
 pub struct Shared {
     pub levels: Mutex<Levels>,
+    save: Sender<()>,
 }
 
 impl Shared {
     pub fn new() -> Arc<Shared> {
-        Arc::new(Shared { levels: Mutex::new(Levels::open(Levels::default_path())) })
+        let (save, asked) = channel();
+        let shared = Arc::new(Shared { levels: Mutex::new(Levels::open(Levels::default_path())), save });
+        let saver = Arc::downgrade(&shared);
+        std::thread::spawn(move || {
+            // Waits for a drag to pause, then writes once.
+            while asked.recv().is_ok() {
+                while asked.recv_timeout(Duration::from_millis(300)).is_ok() {}
+                let Some(s) = saver.upgrade() else { return };
+                s.levels.lock().unwrap().save();
+            }
+        });
+        shared
+    }
+
+    fn remember(&self, app: &str, percent: f64) {
+        if self.levels.lock().unwrap().set(app, percent) {
+            let _ = self.save.send(());
+        }
     }
 }
 
@@ -59,10 +78,17 @@ fn access_rule() -> Option<String> {
         let mut buf = vec![0u64; (n as usize).div_ceil(8)];
         GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr() as _), n, &mut n).ok()?;
         let user = sid_text((*(buf.as_ptr() as *const TOKEN_USER)).User.Sid)?;
+        Some(format!("D:P(A;;GA;;;{user})(A;;GRGW;;;{})S:(ML;;NW;;;LW)", shell_sid()?))
+    }
+}
+
+/// The identity Windows gives the panel's process.
+pub fn shell_sid() -> Option<String> {
+    unsafe {
         let package = DeriveAppContainerSidFromAppContainerName(&HSTRING::from(SHELL_PACKAGE)).ok()?;
-        let shell = sid_text(package);
+        let text = sid_text(package);
         FreeSid(package);
-        Some(format!("D:P(A;;GA;;;{user})(A;;GRGW;;;{})S:(ML;;NW;;;LW)", shell?))
+        text
     }
 }
 
@@ -162,10 +188,10 @@ impl Apps {
             "GET" => {
                 let app = self.find(rest)?;
                 let now = self.list.iter().find(|s| s.app == app)?.percent()?;
-                let mut levels = self.shared.levels.lock().unwrap();
+                let chosen = self.shared.levels.lock().unwrap().get(&app);
                 // Changed somewhere else since we set it: that is the new choice.
-                if levels.get(&app).is_some_and(|p| (p - now).abs() > 0.004) {
-                    levels.set(&app, now);
+                if chosen.is_some_and(|p| (p - now).abs() > 0.004) {
+                    self.shared.remember(&app, now);
                 }
                 Some(now)
             }
@@ -181,7 +207,7 @@ impl Apps {
                     self.read = None;
                     return None;
                 }
-                self.shared.levels.lock().unwrap().set(&app, percent);
+                self.shared.remember(&app, percent);
                 Some(percent)
             }
             _ => None,
