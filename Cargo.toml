@@ -1,12 +1,12 @@
 [package]
-name = "past100"
+name = "bettermixer"
 version = "0.1.0"
 edition = "2024"
 description = "Finer volume control inside the Windows 11 volume mixer, down to 0.01%"
 license = "MIT"
-repository = "https://github.com/DiogoSalvador09/past-100"
+repository = "https://github.com/DiogoSalvador09/bettermixer"
 rust-version = "1.88"
-default-run = "past100"
+default-run = "bettermixer"
 
 [dependencies]
 serde_json = "1"
@@ -20,6 +20,7 @@ windows = { version = "0.62", features = [
     "Win32_Security_Isolation",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_Performance",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Variant",
     "Win32_System_Diagnostics_ToolHelp",

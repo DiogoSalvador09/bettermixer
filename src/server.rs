@@ -107,7 +107,7 @@ impl Pipe {
                 bInheritHandle: false.into(),
             };
             let h = CreateNamedPipeW(
-                w!(r"\\.\pipe\past100"),
+                w!(r"\\.\pipe\bettermixer"),
                 PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 1,

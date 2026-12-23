@@ -1,5 +1,5 @@
 #pragma once
 #include <guiddef.h>
 // {6B0F3C52-8E0B-4C57-9A41-2D1E7F5A9C10}
-static constexpr GUID CLSID_Past100Addon =
+static constexpr GUID CLSID_BetterMixerAddon =
     {0x6b0f3c52, 0x8e0b, 0x4c57, {0x9a, 0x41, 0x2d, 0x1e, 0x7f, 0x5a, 0x9c, 0x10}};

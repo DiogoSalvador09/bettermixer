@@ -9,7 +9,7 @@ use windows::Win32::System::Threading::*;
 use windows::core::{GUID, HRESULT, HSTRING, PCWSTR, s, w};
 
 const HOST: &str = "ShellExperienceHost.exe";
-const ADDON: &str = "past100_addon.dll";
+const ADDON: &str = "bettermixer_addon.dll";
 /// Same value as addon/ids.h.
 const CLSID: GUID = GUID::from_u128(0x6b0f3c52_8e0b_4c57_9a41_2d1e7f5a9c10);
 
@@ -88,14 +88,14 @@ pub fn keep_loaded() {
     };
     let dll = HSTRING::from(dll.as_os_str());
     let Some(sid) = crate::server::shell_sid() else { return };
-    let signal = HSTRING::from(format!(r"AppContainerNamedObjects\{sid}\past100-attached"));
+    let signal = HSTRING::from(format!(r"AppContainerNamedObjects\{sid}\bettermixer-attached"));
     let init: Init = unsafe {
         let Ok(xaml) = LoadLibraryExW(w!("Windows.UI.Xaml.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else { return };
         let Some(f) = GetProcAddress(xaml, s!("InitializeXamlDiagnosticsEx")) else { return };
         std::mem::transmute(f)
     };
     // Test builds can look faster, to load as early as possible.
-    let fast = cfg!(debug_assertions) && std::env::var_os("PAST100_EARLY").is_some();
+    let fast = cfg!(debug_assertions) && std::env::var_os("BETTERMIXER_EARLY").is_some();
     let retry = Duration::from_millis(if fast { 10 } else { 500 });
     let mut quick_deaths = 0;
     // Three quick crashes in a row and we stop: a working panel matters more.

@@ -26,14 +26,14 @@
 #include <string>
 #include <thread>
 
-#ifdef PAST100_LOG
+#ifdef BETTERMIXER_LOG
 static void Log(const wchar_t* fmt, ...) {
     static std::mutex m;
     std::lock_guard lock(m);
     static FILE* f = [] {
         wchar_t dir[MAX_PATH]{};
         GetTempPathW(MAX_PATH, dir);
-        return _wfsopen((std::wstring(dir) + L"past100.log").c_str(), L"w, ccs=UTF-8", _SH_DENYNO);
+        return _wfsopen((std::wstring(dir) + L"bettermixer.log").c_str(), L"w, ccs=UTF-8", _SH_DENYNO);
     }();
     if (!f) return;
     va_list a;
@@ -51,7 +51,7 @@ static void Log(const wchar_t* fmt, ...) {
 #include "link.h"
 #include "scale.h"
 #include "row.h"
-#ifdef PAST100_LOG
+#ifdef BETTERMIXER_LOG
 #include "selftest.h"
 #endif
 
@@ -71,7 +71,7 @@ struct Addon : winrt::implements<Addon, IObjectWithSite, IVisualTreeServiceCallb
                 if (i == 0 || SUCCEEDED(hr)) Log(L"attached %08X on try %d", (unsigned)hr, i + 1);
                 if (SUCCEEDED(hr)) {
                     // Tells the background app we are really in. Goes away with the panel.
-                    CreateEventW(nullptr, TRUE, TRUE, L"past100-attached");
+                    CreateEventW(nullptr, TRUE, TRUE, L"bettermixer-attached");
                     return;
                 }
                 Sleep(i < 40 ? 100 : 1000);
@@ -97,7 +97,7 @@ struct Addon : winrt::implements<Addon, IObjectWithSite, IVisualTreeServiceCallb
             s.Dispatcher().RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Low, [s, main] {
                 Guard([&] {
                     [[maybe_unused]] auto row = AttachRow(s, main);
-#ifdef PAST100_LOG
+#ifdef BETTERMIXER_LOG
                     if (row) { Log(L"rows alive %d", Row::alive); SelfTest(row); }
 #endif
                 });
@@ -121,7 +121,7 @@ struct Factory : winrt::implements<Factory, IClassFactory> {
 
 STDAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void** out) {
     *out = nullptr;
-    if (clsid != CLSID_Past100Addon) return CLASS_E_CLASSNOTAVAILABLE;
+    if (clsid != CLSID_BetterMixerAddon) return CLASS_E_CLASSNOTAVAILABLE;
     return winrt::make<Factory>().as(iid, out);
 }
 STDAPI DllCanUnloadNow() { return S_FALSE; }

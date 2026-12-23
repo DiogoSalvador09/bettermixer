@@ -14,7 +14,7 @@ impl Levels {
         Levels { path, map, changed: false }
     }
     pub fn default_path() -> PathBuf {
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Past100").join("levels.json")
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("BetterMixer").join("levels.json")
     }
     pub fn get(&self, app: &str) -> Option<f64> {
         self.map.get(app).copied()
@@ -45,7 +45,7 @@ mod tests {
     use super::Levels;
     #[test]
     fn survives_reopening() {
-        let p = std::env::temp_dir().join(format!("past100-test-{}.json", std::process::id()));
+        let p = std::env::temp_dir().join(format!("bettermixer-test-{}.json", std::process::id()));
         let mut l = Levels::open(p.clone());
         assert!(l.set("a.exe", 0.05));
         assert!(!l.set("a.exe", 0.05));

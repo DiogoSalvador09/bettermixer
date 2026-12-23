@@ -69,7 +69,7 @@ private:
     std::optional<double> Ask(std::string const& line) {
         for (int attempt = 0; attempt < 2; attempt++) {
             if (pipe_ == INVALID_HANDLE_VALUE)
-                pipe_ = CreateFileW(L"\\\\.\\pipe\\past100", GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                pipe_ = CreateFileW(L"\\\\.\\pipe\\bettermixer", GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
                                     SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
             if (pipe_ == INVALID_HANDLE_VALUE) return {};
             DWORD n = 0;

@@ -8,8 +8,8 @@ Add-Type 'using System;using System.Runtime.InteropServices;public class K{[DllI
 $s = 0; [void][K]::SHQueryUserNotificationState([ref]$s)
 if ($s -eq 2 -or $s -eq 3) { 'A full-screen app is in front, skipped.'; exit 1 }
 $tone = Start-Process "$b\testtone.exe" -ArgumentList 60 -PassThru -WindowStyle Hidden -RedirectStandardOutput "$b\tone.out"
-if (-not (Get-Process past100 -ErrorAction SilentlyContinue)) { Start-Process "$b\past100.exe" }
-$log = "$env:LOCALAPPDATA\Packages\Microsoft.Windows.ShellExperienceHost_cw5n1h2txyewy\AC\Temp\past100.log"
+if (-not (Get-Process bettermixer -ErrorAction SilentlyContinue)) { Start-Process "$b\bettermixer.exe" }
+$log = "$env:LOCALAPPDATA\Packages\Microsoft.Windows.ShellExperienceHost_cw5n1h2txyewy\AC\Temp\bettermixer.log"
 Start-Sleep -Milliseconds 800
 [K]::Mixer(); Start-Sleep -Milliseconds 2600
 if ($Shot) {
@@ -19,12 +19,12 @@ if ($Shot) {
 }
 Start-Sleep -Seconds $Seconds
 if ($KillHelper) {
-    Stop-Process -Name past100 -Force; Start-Sleep -Milliseconds 2500
-    Start-Process "$b\past100.exe"; Start-Sleep -Milliseconds 2000
+    Stop-Process -Name bettermixer -Force; Start-Sleep -Milliseconds 2500
+    Start-Process "$b\bettermixer.exe"; Start-Sleep -Milliseconds 2000
 }
 [K]::Tap(0x1B)
 Start-Sleep -Milliseconds 500
 '--- add-on'; Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -First 60
 '--- what the test app saw'; Get-Content "$b\tone.out"
 Stop-Process -Id $tone.Id -ErrorAction SilentlyContinue
-'--- saved levels'; Get-Content "$env:LOCALAPPDATA\Past100\levels.json" -ErrorAction SilentlyContinue
+'--- saved levels'; Get-Content "$env:LOCALAPPDATA\BetterMixer\levels.json" -ErrorAction SilentlyContinue

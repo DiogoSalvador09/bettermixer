@@ -9,7 +9,7 @@ using X::Automation::AutomationProperties;
 
 constexpr double kTicks = 1000;       // slider positions
 constexpr double kSnap = 8;           // how near a stop pulls a drag in
-constexpr wchar_t kHostName[] = L"Past100Row";
+constexpr wchar_t kHostName[] = L"BetterMixerRow";
 
 // An error escaping an event handler would take the whole panel down.
 template <typename F>
@@ -30,7 +30,7 @@ struct Row : std::enable_shared_from_this<Row> {
     ULONGLONG touched = 0;            // when the user last changed it
     int misses = 0;
 
-#ifdef PAST100_LOG
+#ifdef BETTERMIXER_LOG
     static inline int alive = 0;
     Row() { ++alive; }
     ~Row() { --alive; }

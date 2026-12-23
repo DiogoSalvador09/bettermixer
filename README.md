@@ -1,6 +1,6 @@
 <div align="center">
 
-# Past 100%
+# BetterMixer
 
 **Finer volume control inside the Windows 11 volume mixer. Set any app, or the whole PC, as low as 0.01%.**
 
@@ -11,13 +11,13 @@
 
 <br>
 
-<img src="docs/mixer.png" width="356" alt="The Windows 11 volume mixer with Past 100% sliders, each showing its volume as a number">
+<img src="docs/mixer.png" width="356" alt="The Windows 11 volume mixer with BetterMixer sliders, each showing its volume as a number">
 
 </div>
 
 <br>
 
-Windows moves volume in steps of 1%. With sensitive headphones, 1% can still be too loud, and the next step down is silence. Past 100% replaces the sliders in the mixer you already use with ones that go down to 0.01%.
+Windows moves volume in steps of 1%. With sensitive headphones, 1% can still be too loud, and the next step down is silence. BetterMixer replaces the sliders in the mixer you already use with ones that go down to 0.01%.
 
 There is no extra window. Press <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>V</kbd> and the sliders are there.
 
@@ -39,7 +39,7 @@ There is no extra window. Press <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>V</kbd> 
 
 ## Status
 
-This is an early version. The quiet half works. **Boosting an app above 100%, which the project is named after, is not built yet**, so sliders stop at 100% for now.
+This is an early version. The quiet half works. **Boosting an app above 100% is not built yet**, so sliders stop at 100% for now.
 
 - [x] 0.01% to 100% for every app and for the main volume
 - [ ] Boost test on real apps
@@ -73,10 +73,10 @@ This is an early version. The quiet half works. **Boosting an app above 100%, wh
 There is no download yet, so build it from source:
 
 ```bat
-git clone https://github.com/DiogoSalvador09/past-100
-cd past-100
+git clone https://github.com/DiogoSalvador09/bettermixer
+cd bettermixer
 build.cmd
-build\past100.exe
+build\bettermixer.exe
 ```
 
 No administrator rights are needed. Nothing appears when it starts. Open the mixer to see it. It does not start with Windows yet, so run it again after a restart.
@@ -96,11 +96,11 @@ No administrator rights are needed. Nothing appears when it starts. Open the mix
 | 0.1% to 1% | 0.05% |
 | 1% to 100% | 1% |
 
-To stop it, end `past100` in Task Manager. The normal Windows sliders come back.
+To stop it, end `bettermixer` in Task Manager. The normal Windows sliders come back.
 
 ## How it works
 
-Windows accepts app volumes far below 1%. Its own slider just doesn't offer them. Past 100% has two parts:
+Windows accepts app volumes far below 1%. Its own slider just doesn't offer them. BetterMixer has two parts:
 
 - **The add-on** (`addon/`, C++) runs inside the Windows panel that shows the mixer. It hides each Windows slider and puts its own in the same place. It is loaded with `InitializeXamlDiagnosticsEx`, the Windows API that XAML debugging tools use.
 - **The background app** (`src/`, Rust) sets the volumes, remembers them, and loads the add-on again whenever the panel restarts. The panel itself isn't allowed to control audio, so the add-on asks the background app over a local pipe.
@@ -125,7 +125,7 @@ Measured on one Windows 11 23H2 PC with seven apps in the mixer. CPU is a share 
 ## Privacy and safety
 
 - It makes no network connections and collects nothing.
-- Your levels are kept in `%LOCALAPPDATA%\Past100\levels.json`.
+- Your levels are kept in `%LOCALAPPDATA%\BetterMixer\levels.json`.
 - Only your Windows account and the Windows panel can connect to the pipe.
 - Nothing is loaded into the apps you listen to, and no driver is installed.
 - It does load code into a Windows shell process, using an API meant for debugging. Antivirus or anti-cheat software may object to that.
@@ -142,18 +142,18 @@ Measured on one Windows 11 23H2 PC with seven apps in the mixer. CPU is a share 
 |---|---|
 | `build.cmd` | Runs the slider scale tests and builds everything into `build\` |
 | `cargo test` | Tests app matching and saved levels |
-| `pipe-test.ps1` | Measures the background app's speed. Needs `past100` running and the mixer not opened since it started. |
+| `pipe-test.ps1` | Measures the background app's speed. Needs `bettermixer` running and the mixer not opened since it started. |
 | `build.cmd log`, then `dev-test.ps1` | Opens the real mixer and lets the add-on test its own controls on a silent test app |
 
-Stop `past100` and restart `ShellExperienceHost` before rebuilding, because Windows keeps the add-on's file in use.
+Stop `bettermixer` and restart `ShellExperienceHost` before rebuilding, because Windows keeps the add-on's file in use.
 
 Bug reports are welcome. Please include your Windows version from `winver`.
 
 ## Uninstall
 
 1. Set any app you want back to normal to 100% in the mixer. Windows keeps the last level by itself.
-2. End `past100` in Task Manager, then sign out and back in.
-3. Delete the project folder and `%LOCALAPPDATA%\Past100`.
+2. End `bettermixer` in Task Manager, then sign out and back in.
+3. Delete the project folder and `%LOCALAPPDATA%\BetterMixer`.
 
 ## Built with
 

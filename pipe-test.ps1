@@ -2,9 +2,9 @@
 $b = Join-Path $PSScriptRoot 'build'
 $tone = Start-Process "$b\testtone.exe" -ArgumentList 20 -PassThru -WindowStyle Hidden -RedirectStandardOutput "$b\tone.out"
 Start-Sleep -Milliseconds 600
-$c = New-Object IO.Pipes.NamedPipeClientStream('.', 'past100', 'InOut'); $c.Connect(2000)
+$c = New-Object IO.Pipes.NamedPipeClientStream('.', 'bettermixer', 'InOut'); $c.Connect(2000)
 $w = New-Object IO.StreamWriter($c); $w.NewLine = "`n"; $w.AutoFlush = $true; $r = New-Object IO.StreamReader($c)
-$p = Get-Process past100; $file = "$env:LOCALAPPDATA\Past100\levels.json"
+$p = Get-Process bettermixer; $file = "$env:LOCALAPPDATA\BetterMixer\levels.json"
 function Measure-Asks($what, $lines, $pause) {
     $p.Refresh(); $cpu = $p.TotalProcessorTime.TotalMilliseconds; $all = [Diagnostics.Stopwatch]::StartNew(); $writes = 0; $last = (Get-Item $file).LastWriteTimeUtc
     $t = foreach ($l in $lines) { $s = [Diagnostics.Stopwatch]::StartNew(); $w.WriteLine($l); $a = $r.ReadLine(); $s.Elapsed.TotalMilliseconds; if ($a -eq 'NONE') { "no match: $l" | Out-Host }
