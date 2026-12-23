@@ -2,9 +2,9 @@
 // Test builds only: works the controls of the "testtone" row and logs what they do.
 inline void SelfTest(std::shared_ptr<Row> const& row) {
     static bool started = false;
-    auto step = std::make_shared<int>(-8);  // the row gets its name a little later
+    auto step = std::make_shared<int>(-40);  // the row gets its name a little later
     X::DispatcherTimer t;
-    t.Interval(std::chrono::milliseconds(150));
+    t.Interval(std::chrono::milliseconds(40));
     t.Tick([row, step, t](auto&&, auto&&) {
         Guard([&] {
             if (*step < 0) {
@@ -13,7 +13,7 @@ inline void SelfTest(std::shared_ptr<Row> const& row) {
                 return;
             }
             auto s = row->slider.get();
-            auto b = row->box.get();
+            auto b = row->Box();
             auto n = row->native.get();
             if (!s || !b || !n) { t.Stop(); return; }
             auto say = [&](const wchar_t* what) {
@@ -33,7 +33,8 @@ inline void SelfTest(std::shared_ptr<Row> const& row) {
                 case 4: s.Value(700); say(L"position 700"); break;
                 case 5: s.Value(990); say(L"jump far right"); break;
                 case 6: s.Value(990); say(L"again at once"); break;
-                case 7: case 8: break;
+                case 7: if (GetTickCount64() - row->reached < 450) --*step; break;  // rest at 100%
+                case 8: break;
                 case 9: s.Value(770); say(L"small push"); break;
                 case 10: s.Value(990); say(L"clear push"); break;
                 case 11: s.Value(990); say(L"keeps going"); break;

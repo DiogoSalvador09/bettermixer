@@ -2,6 +2,7 @@
 use crate::server::Shared;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, PROPERTYKEY};
@@ -26,7 +27,7 @@ pub struct Session {
     pub active: bool,
     pub volume: ISimpleAudioVolume,
     pub meter: Option<IAudioMeterInformation>,
-    instance: String,
+    pub instance: String,
 }
 
 impl Session {
@@ -306,6 +307,7 @@ pub fn watch(shared: Arc<Shared>, tx: Sender<()>, rx: Receiver<()>) {
             }
         }
         managers.retain(|id, _| present.contains(id));
+        shared.changes.fetch_add(1, Relaxed);
         let now = scan();
         {
             let mut volumes = shared.volumes.lock().unwrap();

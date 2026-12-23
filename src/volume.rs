@@ -67,6 +67,8 @@ fn at_low(s: &Session) -> bool {
 struct Boost {
     percent: f64,
     engines: HashMap<u32, Engine>,
+    /// The sessions the engines were set up for.
+    sessions: Vec<String>,
 }
 
 pub struct Volumes {
@@ -112,6 +114,15 @@ impl Volumes {
     }
 
     fn boost(&mut self, app: &str, percent: f64, mine: &[&Session]) -> f64 {
+        // A drag only moves the level. Nothing needs setting up again.
+        if let Some(b) = self.boosts.get_mut(app)
+            && b.sessions.iter().eq(mine.iter().map(|s| &s.instance))
+            && b.engines.values().all(|e| e.ended().is_none())
+        {
+            b.percent = percent;
+            b.engines.values().for_each(|e| e.set_percent(percent));
+            return percent;
+        }
         if !self.boosts.contains_key(app) {
             let old = mine.iter().find(|s| !at_low(s)).and_then(|s| s.percent()).unwrap_or(100.0);
             // Nothing is turned down unless the way back is safely written.
@@ -120,8 +131,9 @@ impl Volumes {
                 return old;
             }
         }
-        let b = self.boosts.entry(app.to_string()).or_insert_with(|| Boost { percent, engines: HashMap::new() });
+        let b = self.boosts.entry(app.to_string()).or_insert_with(|| Boost { percent, engines: HashMap::new(), sessions: vec![] });
         b.percent = percent;
+        b.sessions = mine.iter().map(|s| s.instance.clone()).collect();
         for s in mine {
             s.set_percent(LOW as f64 * 100.0);
         }

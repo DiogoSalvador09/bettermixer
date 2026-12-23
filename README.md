@@ -59,7 +59,7 @@ This is an early version, tested on one PC.
 | **Fine steps** | The arrow keys move in small steps that get finer as you go lower. The mouse wheel does the same on the main volume. |
 | **Remembers each app** | An app gets its level back when it opens again. |
 | **Processes only what it must** | At 100% or below it only sets Windows' own volume. A boosted app shows **+50 ms**, the delay the boost adds. |
-| **Light** | About 3 MB of memory and close to no CPU while idle. See [Resource use](#resource-use). |
+| **Light** | About 7 MB of memory and close to no CPU while idle. See [Resource use](#resource-use). |
 
 ## Requirements
 
@@ -117,15 +117,16 @@ If the background app stops, or a row can't be matched to an app with certainty,
 
 ## Resource use
 
-Measured on one Windows 11 23H2 PC with seven apps in the mixer and nothing boosted. CPU is a share of one core.
+Measured on one Windows 11 23H2 PC with seven apps in the mixer. CPU is a share of one core.
 
 | | |
 |---|---|
 | **CPU, idle** | 0.2% or less |
-| **CPU, dragging a slider** | About 0.7% |
-| **Memory, background app** | About 3 MB private |
+| **CPU, dragging a slider** | About 1% |
+| **CPU, boosting an app** | About 0.7% |
+| **Memory, background app** | About 7 MB private, including the small process that undoes a boost after a crash |
 | **Memory added to the Windows panel** | About 4 MB. It did not build up over repeated opens. |
-| **Time to apply a change** | 0.3 ms typical, under 20 ms for 95% of changes |
+| **Time to apply a change** | 0.3 ms typical, under 1 ms for 95% of changes |
 | **Disk** | Under 1 MB for the program. Levels are saved once when a drag pauses. |
 | **Network** | None |
 | **Added audio delay** | None at 100% or below. 42 to 53 ms while boosting. |
@@ -154,7 +155,7 @@ Measured on one Windows 11 23H2 PC with seven apps in the mixer and nothing boos
 | `build.cmd` | Runs the slider scale tests and builds everything into `build\` |
 | `cargo test` | Tests app matching, saved levels and the limiter |
 | `boosttest` | Tests boosting end to end with a tone people can't hear. Close BetterMixer first, then run `target\release\boosttest.exe`. |
-| `pipe-test.ps1` | Measures the background app's speed. Needs `bettermixer` running and a few seconds. |
+| `perf-test.ps1` | Measures the background app's CPU use and speed. Needs `bettermixer` running and about 30 seconds. |
 | `build.cmd log`, then `dev-test.ps1` | Opens the real mixer and lets the add-on test its own controls on a silent test app |
 
 Stop `bettermixer` and restart `ShellExperienceHost` before rebuilding, because Windows keeps the add-on's file in use.

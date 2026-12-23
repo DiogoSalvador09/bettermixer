@@ -57,7 +57,16 @@ struct Row : std::enable_shared_from_this<Row> {
         n.Visibility(ours ? X::Visibility::Collapsed : X::Visibility::Visible);
     }
 
+    // Last level seen for each row, so a reopened mixer is right at once. All
+    // rows live on the panel's one UI thread.
+    static inline std::map<std::wstring, double> known;
+
     void Show(double p) {
+        SPENT(2);
+        if (auto l = Label(); !l.empty()) {
+            if (known.size() > 200) known.clear();  // titles in labels change over time
+            known[l] = p;
+        }
         if (p != percent && std::fabs(p - 100) < 0.001) reached = GetTickCount64();
         percent = p;
         auto text = winrt::hstring(scale::Text(p));
@@ -122,8 +131,39 @@ struct Row : std::enable_shared_from_this<Row> {
         Link::Get().Write(Label(), p, OnReply(true));
     }
 
+    // Made on first use: most rows are never typed into.
+    XC::TextBox Box() {
+        if (auto b = box.get()) return b;
+        auto s = slider.get();
+        auto h = s ? s.Parent().try_as<XC::Grid>() : nullptr;
+        if (!h) return nullptr;
+        XC::TextBox b;
+        b.Visibility(X::Visibility::Collapsed);
+        b.FontSize(12);
+        b.MinWidth(0);
+        b.Width(50);
+        b.MinHeight(0);
+        b.Padding({4, 3, 4, 3});
+        b.MaxLength(7);
+        b.VerticalAlignment(X::VerticalAlignment::Center);
+        b.HorizontalAlignment(X::HorizontalAlignment::Right);
+        AutomationProperties::SetName(b, L"Volume percent");
+        XC::Grid::SetColumn(b, 1);
+        b.PreviewKeyDown([row = shared_from_this()](auto&&, X::Input::KeyRoutedEventArgs const& a) {
+            Guard([&] {
+                using K = winrt::Windows::System::VirtualKey;
+                if (a.Key() == K::Enter) { a.Handled(true); row->Edit(false, true); }
+                if (a.Key() == K::Escape) { a.Handled(true); row->Edit(false); }
+            });
+        });
+        b.LostFocus([row = shared_from_this()](auto&&, auto&&) { Guard([&] { row->Edit(false, true); }); });
+        h.Children().Append(b);
+        box = b;
+        return b;
+    }
+
     void Edit(bool on, bool accept = false) {
-        auto b = box.get();
+        auto b = on ? Box() : box.get();
         auto v = value.get();
         if (!b || !v || on == (b.Visibility() == X::Visibility::Visible)) return;
         if (on) {
@@ -219,20 +259,6 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
     XC::Grid::SetColumn(v, 1);
     host.Children().Append(v);
 
-    XC::TextBox b;
-    b.Visibility(X::Visibility::Collapsed);
-    b.FontSize(12);
-    b.MinWidth(0);
-    b.Width(50);
-    b.MinHeight(0);
-    b.Padding({4, 3, 4, 3});
-    b.MaxLength(7);
-    b.VerticalAlignment(X::VerticalAlignment::Center);
-    b.HorizontalAlignment(X::HorizontalAlignment::Right);
-    AutomationProperties::SetName(b, L"Volume percent");
-    XC::Grid::SetColumn(b, 1);
-    host.Children().Append(b);
-
     row->native = native;
     row->icon = icon;
     row->slider = s;
@@ -240,7 +266,6 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
     row->number = number;
     row->delay = delay;
     row->Hint(false);
-    row->box = b;
     row->ui = native.Dispatcher();
     row->timer = X::DispatcherTimer();
     row->timer.Interval(std::chrono::milliseconds(500));
@@ -285,19 +310,14 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
         });
     });
     v.Click([row](auto&&, auto&&) { Guard([&] { row->Edit(true); }); });
-    b.PreviewKeyDown([row](auto&&, X::Input::KeyRoutedEventArgs const& a) {
-        Guard([&] {
-            using K = winrt::Windows::System::VirtualKey;
-            if (a.Key() == K::Enter) { a.Handled(true); row->Edit(false, true); }
-            if (a.Key() == K::Escape) { a.Handled(true); row->Edit(false); }
-        });
-    });
-    b.LostFocus([row](auto&&, auto&&) { Guard([&] { row->Edit(false, true); }); });
-
     native.Loaded([row](auto&&, auto&&) { Guard([&] { row->Refresh(); row->timer.Start(); }); });
     native.Unloaded([row](auto&&, auto&&) { Guard([&] { row->timer.Stop(); }); });
 
     grid.Children().Append(host);
+    if (auto k = Row::known.find(row->Label()); k != Row::known.end()) {
+        row->Show(k->second);
+        row->Use(true);
+    }
     row->Refresh();
     row->timer.Start();
     return row;

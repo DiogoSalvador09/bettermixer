@@ -20,8 +20,10 @@
 #include <winrt/Windows.UI.Xaml.Input.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
 #include <winrt/Windows.UI.Xaml.Shapes.h>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -50,6 +52,23 @@ static void Log(const wchar_t* fmt, ...) {
 #define Log(...) ((void)0)
 #endif
 
+#ifdef BETTERMIXER_LOG
+// Adds up time spent in one kind of work.
+struct Spent {
+    static inline LONGLONG total[3]{}, count[3]{};
+    int kind; LARGE_INTEGER from;
+    Spent(int k) : kind(k) { QueryPerformanceCounter(&from); }
+    ~Spent() { LARGE_INTEGER to; QueryPerformanceCounter(&to); total[kind] += to.QuadPart - from.QuadPart; count[kind]++; }
+    static void Report() {
+        Log(L"time: tree events %lld in %.2f ms, rows built %lld in %.2f ms, updates %lld in %.2f ms", count[0], total[0] / 1e4,
+            count[1], total[1] / 1e4, count[2], total[2] / 1e4);
+    }
+};
+#define SPENT(k) Spent spent_(k)
+#else
+#define SPENT(k) ((void)0)
+#endif
+
 #include "ids.h"
 #include "link.h"
 #include "scale.h"
@@ -64,8 +83,14 @@ struct Addon : winrt::implements<Addon, IObjectWithSite, IVisualTreeServiceCallb
     HRESULT STDMETHODCALLTYPE SetSite(IUnknown* s) noexcept override {
         site.copy_from(s);
         if (!s) return S_OK;
+        // The background app may load us again if we were slow to answer.
+        static std::atomic_bool taken = false;
+        if (taken.exchange(true)) return S_OK;
         auto tree = site.try_as<IVisualTreeService3>();
-        if (!tree) return E_NOINTERFACE;
+        if (!tree) {
+            taken = false;
+            return E_NOINTERFACE;
+        }
         // Advising from this thread can deadlock with the UI thread.
         std::thread([self = get_strong(), tree] {
             // Refused while the panel isn't ready, so keep asking.
@@ -88,6 +113,7 @@ struct Addon : winrt::implements<Addon, IObjectWithSite, IVisualTreeServiceCallb
     }
     HRESULT STDMETHODCALLTYPE OnVisualTreeChange(ParentChildRelation, VisualElement e,
                                                  VisualMutationType t) noexcept override {
+        SPENT(0);
         if (t != Add) return S_OK;
         const bool main = e.Type && !wcscmp(e.Type, L"QuickActions.AsyncVolumeSlider");
         if (!main && (!e.Name || wcscmp(e.Name, L"AppVolumeLevel"))) return S_OK;
@@ -99,9 +125,10 @@ struct Addon : winrt::implements<Addon, IObjectWithSite, IVisualTreeServiceCallb
             // The tree must not change during this call, and the row still needs its data.
             s.Dispatcher().RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Low, [s, main] {
                 Guard([&] {
+                    SPENT(1);
                     [[maybe_unused]] auto row = AttachRow(s, main);
 #ifdef BETTERMIXER_LOG
-                    if (row) { Log(L"rows alive %d", Row::alive); SelfTest(row); }
+                    if (row) { Log(L"rows alive %d", Row::alive); Spent::Report(); SelfTest(row); }
 #endif
                 });
             });

@@ -9,6 +9,7 @@ use crate::volume::{MAX, Volumes};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::io::{FromRawHandle, IntoRawHandle, OwnedHandle};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -35,6 +36,8 @@ fn percent(s: &str) -> Option<f64> {
 pub struct Shared {
     levels: Mutex<Levels>,
     pub volumes: Mutex<Volumes>,
+    /// Goes up whenever Windows reports a new session or device.
+    pub changes: AtomicU32,
     save: Sender<()>,
 }
 
@@ -44,6 +47,7 @@ impl Shared {
         let shared = Arc::new(Shared {
             levels: Mutex::new(Levels::open(Levels::default_path())),
             volumes: Mutex::new(Volumes::new(wake)),
+            changes: AtomicU32::new(0),
             save,
         });
         let saver = Arc::downgrade(&shared);
@@ -150,7 +154,7 @@ impl Pipe {
 
     fn answer(self, shared: Arc<Shared>) {
         sessions::init_com();
-        let mut apps = Apps { shared, list: vec![], read: None };
+        let mut apps = Apps { shared, list: vec![], read: None, changes: 0 };
         loop {
             unsafe {
                 if let Err(e) = ConnectNamedPipe(self.0, None)
@@ -193,6 +197,7 @@ struct Apps {
     shared: Arc<Shared>,
     list: Vec<Session>,
     read: Option<Instant>,
+    changes: u32,
 }
 
 impl Apps {
@@ -206,8 +211,11 @@ impl Apps {
                 _ => None,
             };
         }
-        // The panel asks about all rows at once, so one scan serves them all.
-        if self.read.is_none_or(|t| t.elapsed() > Duration::from_millis(400)) {
+        // Listing apps is the slow part. New ones are announced, so between
+        // announcements the list only goes stale through closed apps and titles.
+        let changes = self.shared.changes.load(Relaxed);
+        if changes != self.changes || self.read.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
+            self.changes = changes;
             self.list = sessions::scan();
             self.read = Some(Instant::now());
         }
