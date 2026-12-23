@@ -8,6 +8,7 @@ mod matching;
 mod panel;
 mod server;
 mod sessions;
+mod setup;
 mod volume;
 
 fn main() {
@@ -18,7 +19,11 @@ fn main() {
         return pid.parse().map(volume::guard).unwrap_or_default();
     }
     // Claiming the pipe first also makes this the only running copy.
-    let Some(pipe) = server::Pipe::claim() else { return };
+    let Some(pipe) = server::Pipe::claim() else { return setup::offer_to_stop() };
+    if !setup::check() {
+        return;
+    }
+    std::thread::spawn(setup::welcome);
     let (wake, woken) = std::sync::mpsc::channel();
     let shared = server::Shared::new(wake.clone());
     let watcher = shared.clone();

@@ -20,7 +20,7 @@ fn home() -> PathBuf {
     std::env::temp_dir().join("bettermixer-test")
 }
 fn app() -> Child {
-    let c = Command::new(near("bettermixer.exe")).env("LOCALAPPDATA", home()).spawn().unwrap();
+    let c = Command::new(near("bettermixer.exe")).env("LOCALAPPDATA", home()).env("BETTERMIXER_TEST", "1").spawn().unwrap();
     wait(500);
     c
 }

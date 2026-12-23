@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{GUID, HRESULT, HSTRING, PCWSTR, s, w};
 
 const HOST: &str = "ShellExperienceHost.exe";
-const ADDON: &str = "bettermixer_addon.dll";
+pub const ADDON: &str = "bettermixer_addon.dll";
 /// Same value as addon/ids.h.
 const CLSID: GUID = GUID::from_u128(0x6b0f3c52_8e0b_4c57_9a41_2d1e7f5a9c10);
 

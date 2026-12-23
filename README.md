@@ -4,6 +4,7 @@
 
 **A wider volume range inside the Windows 11 volume mixer. Set any app from 0.01% to 300%.**
 
+[![Latest release](https://img.shields.io/github/v/release/DiogoSalvador09/bettermixer?style=flat-square&color=111111&label=release)](https://github.com/DiogoSalvador09/bettermixer/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-111111?style=flat-square)](LICENSE)
 [![Platform: Windows 11 23H2](https://img.shields.io/badge/platform-Windows%2011%2023H2-111111?style=flat-square)](#requirements)
 [![Built with Rust and C++](https://img.shields.io/badge/built%20with-Rust%20%2B%20C%2B%2B-111111?style=flat-square&logo=rust&logoColor=white)](#how-it-works)
@@ -45,9 +46,9 @@ This is an early version, tested on one PC.
 
 - [x] 0.01% to 100% for every app and for the main volume
 - [x] Boost apps up to 300%, with a limiter
+- [x] Download, and start with Windows
 - [ ] Boost tested on a range of real apps. So far it is measured with a test tone.
 - [ ] Windows 11 24H2 and later
-- [ ] Installer and start at login
 
 ## Features
 
@@ -60,17 +61,28 @@ This is an early version, tested on one PC.
 | **Type a number** | Click the percentage and enter a value such as `0.3`. |
 | **Fine steps** | The arrow keys move in small steps that get finer as you go lower. The mouse wheel does the same on the main volume. |
 | **Remembers each app** | An app gets its level back when it opens again. |
+| **Always on** | Starts with Windows, so your levels and boosts are always there. |
 | **Processes only what it must** | At 100% or below it only sets Windows' own volume. A boosted app's number turns red. |
 | **Light** | About 7 MB of memory and close to no CPU while idle. See [Resource use](#resource-use). |
 
 ## Requirements
 
 - Windows 11 23H2, 64-bit. This is the only version tested. 24H2 moved the mixer to another process and is not supported yet.
-- To build it: [Rust](https://rustup.rs) 1.88 or later, and [Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022) with **Desktop development with C++**.
+- To build it yourself: [Rust](https://rustup.rs) 1.88 or later, and [Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022) with **Desktop development with C++**.
 
 ## Install
 
-There is no download yet, so build it from source:
+1. Download [bettermixer-windows-x64.zip](https://github.com/DiogoSalvador09/bettermixer/releases/latest/download/bettermixer-windows-x64.zip).
+2. Extract the whole zip to a folder you will keep.
+3. Open `bettermixer.exe`.
+
+BetterMixer starts with Windows from then on. No administrator rights are needed.
+
+The program isn't signed, so Windows may say it protected your PC. Choose **More info**, then **Run anyway**, or build it from source instead.
+
+**Update:** turn BetterMixer off, sign out and back in, and replace the files.
+
+**Build from source**
 
 ```bat
 git clone https://github.com/DiogoSalvador09/bettermixer
@@ -78,8 +90,6 @@ cd bettermixer
 build.cmd
 build\bettermixer.exe
 ```
-
-No administrator rights are needed. Nothing appears when it starts. Open the mixer to see it. It does not start with Windows yet, so run it again after a restart.
 
 ## Usage
 
@@ -101,7 +111,7 @@ No administrator rights are needed. Nothing appears when it starts. Open the mix
 | 1% to 100% | 1% |
 | 100% to 300% | 5% |
 
-To stop it, end `bettermixer` in Task Manager. The normal Windows sliders come back.
+To turn it off, open `bettermixer.exe` again and choose **Yes**. The normal Windows sliders come back.
 
 ## How it works
 
@@ -161,6 +171,7 @@ Measured on one Windows 11 23H2 PC with seven apps in the mixer. CPU is a share 
 | Command | What it does |
 |---|---|
 | `build.cmd` | Runs the slider scale tests and builds everything into `build\` |
+| `build.cmd zip` | The same, and packs the zip for a release |
 | `cargo test` | Tests app matching, saved levels and the limiter |
 | `boosttest` | Tests boosting end to end with a tone people can't hear. Close BetterMixer first, then run `target\release\boosttest.exe`. |
 | `perf-test.ps1` | Measures the background app's CPU use and speed. Needs `bettermixer` running and about 30 seconds. |
@@ -173,8 +184,8 @@ Bug reports are welcome. Please include your Windows version from `winver`.
 ## Uninstall
 
 1. Set boosted and turned-down apps to 100% in the mixer. Windows keeps the last level by itself.
-2. End `bettermixer` in Task Manager, then sign out and back in.
-3. Delete the project folder and `%LOCALAPPDATA%\BetterMixer`.
+2. Open `bettermixer.exe` again and choose **Yes** to turn it off, then sign out and back in.
+3. Delete its folder and `%LOCALAPPDATA%\BetterMixer`.
 
 ## Built with
 
