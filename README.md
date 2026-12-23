@@ -2,7 +2,7 @@
 
 # BetterMixer
 
-**Finer volume control inside the Windows 11 volume mixer. Set any app, or the whole PC, as low as 0.01%.**
+**A wider volume range inside the Windows 11 volume mixer. Set any app from 0.01% to 300%.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-111111?style=flat-square)](LICENSE)
 [![Platform: Windows 11 23H2](https://img.shields.io/badge/platform-Windows%2011%2023H2-111111?style=flat-square)](#requirements)
@@ -11,13 +11,13 @@
 
 <br>
 
-<img src="docs/mixer.png" width="356" alt="The Windows 11 volume mixer with BetterMixer sliders, each showing its volume as a number">
+<img src="docs/scale.svg" width="720" alt="Three sliders at 0.3%, 65% and 180%. Each slider runs from 0.01% to 300%, with stops at 1% and 100%.">
 
 </div>
 
 <br>
 
-Windows moves volume in steps of 1%. With sensitive headphones, 1% can still be too loud, and the next step down is silence. BetterMixer replaces the sliders in the mixer you already use with ones that go down to 0.01%.
+Some apps are too quiet even at 100%. Others are too loud at 1%, and the next step down is silence. BetterMixer replaces the sliders in the mixer you already use with ones that cover both ends.
 
 There is no extra window. Press <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>V</kbd> and the sliders are there.
 
@@ -39,11 +39,11 @@ There is no extra window. Press <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>V</kbd> 
 
 ## Status
 
-This is an early version. The quiet half works. **Boosting an app above 100% is not built yet**, so sliders stop at 100% for now.
+This is an early version, tested on one PC.
 
 - [x] 0.01% to 100% for every app and for the main volume
-- [ ] Boost test on real apps
-- [ ] Boost up to 300%, with a limiter
+- [x] Boost apps up to 300%, with a limiter
+- [ ] Boost tested on a range of real apps. So far it is measured with a test tone.
 - [ ] Windows 11 24H2 and later
 - [ ] Installer and start at login
 
@@ -51,17 +51,15 @@ This is an early version. The quiet half works. **Boosting an app above 100% is 
 
 | | |
 |---|---|
+| **Above 100%** | Boosts an app up to 300%. A limiter keeps loud moments from clipping. |
+| **No nasty surprises** | Sliders stop at 100% and need a clear extra push to go on. One move adds at most 25%. |
 | **Below 1%** | The first part of every slider covers 0.01% to 1%, with a small mark at 1%. |
 | **Per app and whole PC** | Works on each app in the mixer and on the main volume in quick settings. |
 | **Type a number** | Click the percentage and enter a value such as `0.3`. |
 | **Fine steps** | The mouse wheel and arrow keys move in small steps that get finer as you go lower. |
 | **Remembers each app** | An app gets its level back when it opens again. |
-| **Adds no delay** | It only sets the volume Windows already has. No audio is recorded or processed. |
+| **Processes only what it must** | At 100% or below it only sets Windows' own volume. A boosted app shows **+50 ms**, the delay the boost adds. |
 | **Light** | About 3 MB of memory and close to no CPU while idle. See [Resource use](#resource-use). |
-
-<div align="center">
-<img src="docs/scale.svg" width="720" alt="Three sliders at 0.3%, 18% and 65%. The first 15% of each slider covers 0.01% to 1%, and the rest is evenly spaced up to 100%.">
-</div>
 
 ## Requirements
 
@@ -95,6 +93,7 @@ No administrator rights are needed. Nothing appears when it starts. Open the mix
 | 0.01% to 0.1% | 0.01% |
 | 0.1% to 1% | 0.05% |
 | 1% to 100% | 1% |
+| 100% to 300% | 5% |
 
 To stop it, end `bettermixer` in Task Manager. The normal Windows sliders come back.
 
@@ -105,11 +104,20 @@ Windows accepts app volumes far below 1%. Its own slider just doesn't offer them
 - **The add-on** (`addon/`, C++) runs inside the Windows panel that shows the mixer. It hides each Windows slider and puts its own in the same place. It is loaded with `InitializeXamlDiagnosticsEx`, the Windows API that XAML debugging tools use.
 - **The background app** (`src/`, Rust) sets the volumes, remembers them, and loads the add-on again whenever the panel restarts. The panel itself isn't allowed to control audio, so the add-on asks the background app over a local pipe.
 
+Windows refuses app volumes above 100%. To boost an app, the background app turns it down to 1%, captures that app's sound with [process loopback](https://learn.microsoft.com/windows/win32/api/audioclientactivationparams/ns-audioclientactivationparams-audioclient_process_loopback_params), amplifies it and plays it on the same output. The captured sound is never stored.
+
+A crash must not leave a boosted app at 1%, so:
+
+- The old level is written to disk before an app is turned down.
+- A second small process puts it back if the background app dies.
+- If an app changes its own volume while boosted, the boost ends before the louder sound comes through.
+- If Windows returns silence, as it may for protected video, the boost is undone.
+
 If the background app stops, or a row can't be matched to an app with certainty, that row goes back to the normal Windows slider.
 
 ## Resource use
 
-Measured on one Windows 11 23H2 PC with seven apps in the mixer. CPU is a share of one core.
+Measured on one Windows 11 23H2 PC with seven apps in the mixer and nothing boosted. CPU is a share of one core.
 
 | | |
 |---|---|
@@ -120,7 +128,7 @@ Measured on one Windows 11 23H2 PC with seven apps in the mixer. CPU is a share 
 | **Time to apply a change** | 0.3 ms typical, under 20 ms for 95% of changes |
 | **Disk** | Under 1 MB for the program. Levels are saved once when a drag pauses. |
 | **Network** | None |
-| **Added audio delay** | None |
+| **Added audio delay** | None at 100% or below. 42 to 53 ms while boosting. |
 
 ## Privacy and safety
 
@@ -134,6 +142,9 @@ Measured on one Windows 11 23H2 PC with seven apps in the mixer. CPU is a share 
 
 - A Windows update can change the mixer and stop the sliders from appearing until this project is updated.
 - How low the main volume really goes depends on the sound device. One device used in testing barely got quieter below 0.5%. App sliders don't have this limit.
+- System sounds and the main volume can't be boosted.
+- If a boosted app is opened while BetterMixer isn't running, it can start at 1%. Start BetterMixer, or raise the app in the mixer.
+- Recording software that captures a boosted app directly gets the turned-down sound.
 - The volume page in the Settings app is not changed.
 
 ## Development
@@ -141,8 +152,9 @@ Measured on one Windows 11 23H2 PC with seven apps in the mixer. CPU is a share 
 | Command | What it does |
 |---|---|
 | `build.cmd` | Runs the slider scale tests and builds everything into `build\` |
-| `cargo test` | Tests app matching and saved levels |
-| `pipe-test.ps1` | Measures the background app's speed. Needs `bettermixer` running and the mixer not opened since it started. |
+| `cargo test` | Tests app matching, saved levels and the limiter |
+| `boosttest` | Tests boosting end to end with a tone people can't hear. Close BetterMixer first, then run `target\release\boosttest.exe`. |
+| `pipe-test.ps1` | Measures the background app's speed. Needs `bettermixer` running and a few seconds. |
 | `build.cmd log`, then `dev-test.ps1` | Opens the real mixer and lets the add-on test its own controls on a silent test app |
 
 Stop `bettermixer` and restart `ShellExperienceHost` before rebuilding, because Windows keeps the add-on's file in use.
@@ -151,7 +163,7 @@ Bug reports are welcome. Please include your Windows version from `winver`.
 
 ## Uninstall
 
-1. Set any app you want back to normal to 100% in the mixer. Windows keeps the last level by itself.
+1. Set boosted and turned-down apps to 100% in the mixer. Windows keeps the last level by itself.
 2. End `bettermixer` in Task Manager, then sign out and back in.
 3. Delete the project folder and `%LOCALAPPDATA%\BetterMixer`.
 

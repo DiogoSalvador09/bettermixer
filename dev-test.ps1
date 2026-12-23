@@ -11,7 +11,7 @@ $tone = Start-Process "$b\testtone.exe" -ArgumentList 60 -PassThru -WindowStyle 
 if (-not (Get-Process bettermixer -ErrorAction SilentlyContinue)) { Start-Process "$b\bettermixer.exe" }
 $log = "$env:LOCALAPPDATA\Packages\Microsoft.Windows.ShellExperienceHost_cw5n1h2txyewy\AC\Temp\bettermixer.log"
 Start-Sleep -Milliseconds 800
-[K]::Mixer(); Start-Sleep -Milliseconds 2600
+[K]::Mixer(); Start-Sleep -Milliseconds 4500
 if ($Shot) {
     $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $bmp = New-Object Drawing.Bitmap 390, 480; $g = [Drawing.Graphics]::FromImage($bmp)

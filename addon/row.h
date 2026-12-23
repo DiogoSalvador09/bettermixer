@@ -8,7 +8,6 @@ namespace XP = XC::Primitives;
 using X::Automation::AutomationProperties;
 
 constexpr double kTicks = 1000;       // slider positions
-constexpr double kSnap = 8;           // how near a stop pulls a drag in
 constexpr wchar_t kHostName[] = L"BetterMixerRow";
 
 // An error escaping an event handler would take the whole panel down.
@@ -28,13 +27,17 @@ struct Row : std::enable_shared_from_this<Row> {
     double percent = -1;
     bool quiet = false;               // true while we move the slider ourselves
     ULONGLONG touched = 0;            // when the user last changed it
+    ULONGLONG reached = 0;            // when it last arrived at 100%
     int misses = 0;
+    int hint = -1;
 
 #ifdef BETTERMIXER_LOG
     static inline int alive = 0;
     Row() { ++alive; }
     ~Row() { --alive; }
 #endif
+    double top = 100;                 // highest percent this slider offers
+    winrt::weak_ref<XC::TextBlock> number, delay;
     bool main = false;                // the PC's own volume, not an app's
 
     std::wstring Label() const {
@@ -53,19 +56,36 @@ struct Row : std::enable_shared_from_this<Row> {
     }
 
     void Show(double p) {
+        if (p != percent && std::fabs(p - 100) < 0.001) reached = GetTickCount64();
         percent = p;
         auto text = winrt::hstring(scale::Text(p));
         if (auto s = slider.get()) {
             quiet = true;
-            s.Value(scale::ToPosition(p) * kTicks);
+            s.Value(scale::ToPosition(p, top) * kTicks);
             quiet = false;
             AutomationProperties::SetName(s, (main ? winrt::hstring(L"Volume") : winrt::hstring(Label())) + L" " + text);
         }
-        if (auto v = value.get()) v.Content(winrt::box_value(text));
+        const bool loud = p > 100.001;
+        if (auto t = number.get()) {
+            t.Text(text);
+            if (loud) t.Foreground(X::Media::SolidColorBrush(t.ActualTheme() == X::ElementTheme::Light
+                ? winrt::Windows::UI::Color{255, 196, 43, 28} : winrt::Windows::UI::Color{255, 255, 153, 164}));
+            else t.ClearValue(XC::TextBlock::ForegroundProperty());
+        }
+        if (auto d = delay.get()) d.Visibility(loud ? X::Visibility::Visible : X::Visibility::Collapsed);
+    }
+
+    void Hint(bool cannot_boost) {
+        if (auto v = value.get(); v && hint != (int)cannot_boost) {
+            hint = cannot_boost;
+            XC::ToolTipService::SetToolTip(v, winrt::box_value(cannot_boost
+                ? L"This app can't go past 100%: Windows won't let its sound be captured"
+                : top > 100 ? L"Type a volume, up to 300. Past 100% adds about 50 ms of delay" : L"Type a volume"));
+        }
     }
 
     Link::Reply OnReply(bool wrote) {
-        return [weak = weak_from_this(), d = ui, wrote](std::optional<double> r) {
+        return [weak = weak_from_this(), d = ui, wrote](std::optional<Link::Answer> r) {
             d.RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Normal, [weak, r, wrote] {
                 Guard([&] {
                     auto self = weak.lock();
@@ -77,9 +97,13 @@ struct Row : std::enable_shared_from_this<Row> {
                     }
                     self->misses = 0;
                     self->Use(true);
-                    if (!wrote && GetTickCount64() - self->touched > 700 &&
-                        std::fabs(*r - self->percent) > 0.002)
-                        self->Show(*r);
+                    self->Hint(r->cannot_boost);
+                    const double off = std::fabs(r->percent - self->percent);
+                    // After a change, only step in if it was refused, as with
+                    // system sounds, which can't be boosted.
+                    const bool settled = GetTickCount64() - self->touched > 700;
+                    if (settled ? off > 0.002 : wrote && r->percent <= 100.001 && self->percent > 100.001)
+                        self->Show(r->percent);
                 });
             });
         };
@@ -105,7 +129,7 @@ struct Row : std::enable_shared_from_this<Row> {
             t.pop_back();
             b.Text(t);
         } else if (accept) {
-            if (auto p = scale::Parse(std::wstring(b.Text()))) Choose(*p);
+            if (auto p = scale::Parse(std::wstring(b.Text()), top)) Choose(*p);
         }
         b.Visibility(on ? X::Visibility::Visible : X::Visibility::Collapsed);
         v.Visibility(on ? X::Visibility::Collapsed : X::Visibility::Visible);
@@ -131,6 +155,7 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
 
     auto row = std::make_shared<Row>();
     row->main = main;
+    row->top = main ? 100 : scale::kBoost;
     XC::Grid host;
     host.Name(kHostName);
     host.Visibility(X::Visibility::Collapsed);
@@ -142,15 +167,20 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
     host.ColumnDefinitions().Append(wide);
     host.ColumnDefinitions().Append(narrow);
 
-    // A small mark under the track at the 1% stop.
-    X::Shapes::Rectangle mark;
-    mark.Width(2);
-    mark.Height(5);
-    mark.HorizontalAlignment(X::HorizontalAlignment::Left);
-    mark.VerticalAlignment(X::VerticalAlignment::Center);
-    mark.IsHitTestVisible(false);
-    mark.Opacity(0.55);
-    host.Children().Append(mark);
+    // Small marks under the track at the 1% and 100% stops.
+    std::vector<std::pair<X::Shapes::Rectangle, double>> marks;
+    for (double at : {scale::kQuiet, scale::Full(row->top)}) {
+        if (at >= 1) continue;
+        X::Shapes::Rectangle mark;
+        mark.Width(2);
+        mark.Height(5);
+        mark.HorizontalAlignment(X::HorizontalAlignment::Left);
+        mark.VerticalAlignment(X::VerticalAlignment::Center);
+        mark.IsHitTestVisible(false);
+        mark.Opacity(0.55);
+        host.Children().Append(mark);
+        marks.emplace_back(mark, at);
+    }
 
     XC::Slider s;
     if (auto st = native.Style(); st && st.TargetType().Name == L"Windows.UI.Xaml.Controls.Slider") s.Style(st);
@@ -169,8 +199,18 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
     v.Background(X::Media::SolidColorBrush(winrt::Windows::UI::Colors::Transparent()));
     v.BorderThickness({0, 0, 0, 0});
     v.MinWidth(0);
-    v.FontSize(12);
-    XC::ToolTipService::SetToolTip(v, winrt::box_value(L"Type a volume"));
+    XC::StackPanel lines;
+    XC::TextBlock number, delay;
+    number.FontSize(12);
+    number.HorizontalAlignment(X::HorizontalAlignment::Right);
+    delay.FontSize(9);
+    delay.Opacity(0.7);
+    delay.Text(L"+50 ms");
+    delay.HorizontalAlignment(X::HorizontalAlignment::Right);
+    delay.Visibility(X::Visibility::Collapsed);
+    lines.Children().Append(number);
+    lines.Children().Append(delay);
+    v.Content(lines);
     XC::Grid::SetColumn(v, 1);
     host.Children().Append(v);
 
@@ -193,6 +233,9 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
     row->host = host;
     row->slider = s;
     row->value = v;
+    row->number = number;
+    row->delay = delay;
+    row->Hint(false);
     row->box = b;
     row->ui = native.Dispatcher();
     row->timer = X::DispatcherTimer();
@@ -201,12 +244,13 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
         Guard([&] { if (auto r = w.lock()) r->Refresh(); });
     });
 
-    mark.Fill(v.Foreground());
+    for (auto& m : marks) m.first.Fill(v.Foreground());
     // The thumb's centre travels between half a thumb from each end.
-    s.SizeChanged([mark, margin = s.Margin()](auto&&, X::SizeChangedEventArgs const& a) {
+    s.SizeChanged([marks, margin = s.Margin()](auto&&, X::SizeChangedEventArgs const& a) {
         Guard([&] {
             const double thumb = 20;
-            mark.Margin({margin.Left + thumb / 2 + (a.NewSize().Width - thumb) * scale::kQuiet - 1, 15, 0, 0});
+            for (auto& [mark, at] : marks)
+                mark.Margin({margin.Left + thumb / 2 + (a.NewSize().Width - thumb) * at - 1, 15, 0, 0});
         });
     });
 
@@ -214,8 +258,7 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
         Guard([&] {
             if (row->quiet) return;
             double x = a.NewValue();
-            if (std::fabs(x - scale::kQuiet * kTicks) <= kSnap) x = scale::kQuiet * kTicks;
-            row->Choose(scale::Tidy(scale::ToPercent(x / kTicks)));
+            row->Choose(scale::Tidy(scale::Careful(x / kTicks, row->percent, GetTickCount64() - row->reached, row->top), row->top));
         });
     });
     s.PreviewKeyDown([row](auto&&, X::Input::KeyRoutedEventArgs const& a) {
@@ -224,7 +267,7 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
             int dir = a.Key() == K::Right || a.Key() == K::Up ? 1 : a.Key() == K::Left || a.Key() == K::Down ? -1 : 0;
             if (!dir || row->percent < 0) return;
             a.Handled(true);
-            row->Choose(scale::Step(row->percent, dir));
+            row->Choose(scale::Step(row->percent, dir, row->top));
         });
     });
     host.Background(X::Media::SolidColorBrush(winrt::Windows::UI::Colors::Transparent()));
@@ -233,7 +276,7 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
             int d = a.GetCurrentPoint(nullptr).Properties().MouseWheelDelta();
             if (!d || row->percent < 0) return;
             a.Handled(true);
-            row->Choose(scale::Step(row->percent, d > 0 ? 1 : -1));
+            row->Choose(scale::Step(row->percent, d > 0 ? 1 : -1, row->top));
         });
     });
     v.Click([row](auto&&, auto&&) { Guard([&] { row->Edit(true); }); });

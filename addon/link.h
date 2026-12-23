@@ -11,7 +11,8 @@
 // Talks to the background app on its own thread, so the panel never waits.
 class Link {
 public:
-    using Reply = std::function<void(std::optional<double>)>;
+    struct Answer { double percent; bool cannot_boost; };
+    using Reply = std::function<void(std::optional<Answer>)>;
 
     static Link& Get() {
         static Link* l = new Link;  // lives as long as the panel does
@@ -66,7 +67,7 @@ private:
         return s;
     }
 
-    std::optional<double> Ask(std::string const& line) {
+    std::optional<Answer> Ask(std::string const& line) {
         for (int attempt = 0; attempt < 2; attempt++) {
             if (pipe_ == INVALID_HANDLE_VALUE)
                 pipe_ = CreateFileW(L"\\\\.\\pipe\\bettermixer", GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
@@ -79,7 +80,8 @@ private:
                 while (in.size() < 200 && ReadFile(pipe_, &c, 1, &n, nullptr) && n == 1) {
                     if (c == '\n') {
                         double v;
-                        if (sscanf_s(in.c_str(), "LEVEL\t%lf", &v) == 1) return v;
+                        if (sscanf_s(in.c_str(), "LEVEL\t%lf", &v) == 1)
+                            return Answer{v, in.find("\tcannot") != in.npos};
                         return {};
                     }
                     in += c;

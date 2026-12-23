@@ -2,7 +2,7 @@
 name = "bettermixer"
 version = "0.1.0"
 edition = "2024"
-description = "Finer volume control inside the Windows 11 volume mixer, down to 0.01%"
+description = "Any app from 0.01% to 300%, inside the Windows 11 volume mixer"
 license = "MIT"
 repository = "https://github.com/DiogoSalvador09/bettermixer"
 rust-version = "1.88"

@@ -1,21 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="230" viewBox="0 0 720 230" role="img" aria-label="Three sliders at 0.3%, 18% and 65%. The first 15% of each slider covers 0.01% to 1%.">
-<style>text{font:600 14px "Segoe UI",system-ui,sans-serif;fill:#fff}.d{font-weight:400;font-size:13px;fill:#b8b8b8}.b{fill:#7fd0e6}</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="230" viewBox="0 0 720 230" role="img" aria-label="Three sliders at 0.3%, 65% and 180%. Each slider runs from 0.01% to 300%, with stops at 1% and 100%.">
+<style>text{font:600 14px "Segoe UI",system-ui,sans-serif;fill:#fff}.d{font-weight:400;font-size:13px;fill:#b8b8b8}.b{fill:#7fd0e6}.h{fill:#ff99a4}</style>
 <rect width="720" height="230" rx="12" fill="#1c1c1c"/>
 <rect x="60" y="24" width="90" height="156" rx="6" fill="#7fd0e6" opacity=".13"/>
+<rect x="510" y="24" width="150" height="156" rx="6" fill="#ff99a4" opacity=".13"/>
 <rect x="60" y="60" width="600" height="4" rx="2" fill="#5c5c5c"/>
 <rect x="60" y="60" width="66.5" height="4" rx="2" fill="#7fd0e6"/>
 <circle cx="126.5" cy="62" r="10" fill="#3c3c3c"/><circle cx="126.5" cy="62" r="6" fill="#7fd0e6"/>
 <text x="126.5" y="46" text-anchor="middle" class="b">0.3%</text>
 <rect x="60" y="108" width="600" height="4" rx="2" fill="#5c5c5c"/>
-<rect x="60" y="108" width="177.6" height="4" rx="2" fill="#fff"/>
-<circle cx="237.6" cy="110" r="10" fill="#3c3c3c"/><circle cx="237.6" cy="110" r="6" fill="#fff"/>
-<text x="237.6" y="94" text-anchor="middle">18%</text>
+<rect x="60" y="108" width="322.7" height="4" rx="2" fill="#fff"/>
+<circle cx="382.7" cy="110" r="10" fill="#3c3c3c"/><circle cx="382.7" cy="110" r="6" fill="#fff"/>
+<text x="382.7" y="94" text-anchor="middle">65%</text>
 <rect x="60" y="156" width="600" height="4" rx="2" fill="#5c5c5c"/>
-<rect x="60" y="156" width="419.7" height="4" rx="2" fill="#fff"/>
-<circle cx="479.7" cy="158" r="10" fill="#3c3c3c"/><circle cx="479.7" cy="158" r="6" fill="#fff"/>
-<text x="479.7" y="142" text-anchor="middle">65%</text>
+<rect x="60" y="156" width="510.0" height="4" rx="2" fill="#ff99a4"/>
+<circle cx="570.0" cy="158" r="10" fill="#3c3c3c"/><circle cx="570.0" cy="158" r="6" fill="#ff99a4"/>
+<text x="570.0" y="142" text-anchor="middle" class="h">180%</text>
 <text class="d" x="60" y="206" text-anchor="middle">0.01%</text>
 <text class="d" x="150" y="206" text-anchor="middle">1%</text>
-<text class="d" x="402" y="206" text-anchor="middle">50%</text>
-<text class="d" x="660" y="206" text-anchor="middle">100%</text>
+<text class="d" x="510" y="206" text-anchor="middle">100%</text>
+<text class="d" x="660" y="206" text-anchor="middle">300%</text>
 </svg>
