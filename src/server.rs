@@ -1,0 +1,194 @@
+//! Answers the mixer add-on over a local pipe. One text line per request:
+//!   GET <tab> label            ->  LEVEL <tab> percent | NONE
+//!   SET <tab> percent <tab> label  ->  LEVEL <tab> percent | NONE
+use crate::levels::Levels;
+use crate::matching;
+use crate::sessions::{self, Session};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Write};
+use std::os::windows::io::{FromRawHandle, IntoRawHandle, OwnedHandle};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, LocalFree};
+use windows::Win32::Security::Authorization::*;
+use windows::Win32::Security::Isolation::DeriveAppContainerSidFromAppContainerName;
+use windows::Win32::Security::*;
+use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Pipes::*;
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::core::{HSTRING, PWSTR, w};
+
+/// The mixer's process on Windows 11 22H2 and 23H2.
+const SHELL_PACKAGE: &str = "microsoft.windows.shellexperiencehost_cw5n1h2txyewy";
+const MAX_LINE: u64 = 4096;
+/// Stands for the PC's main volume in place of an app's label.
+const MAIN: &str = "@main";
+
+fn percent(s: &str) -> Option<f64> {
+    s.parse::<f64>().ok().filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 100.0))
+}
+
+pub struct Shared {
+    pub levels: Mutex<Levels>,
+}
+
+impl Shared {
+    pub fn new() -> Arc<Shared> {
+        Arc::new(Shared { levels: Mutex::new(Levels::open(Levels::default_path())) })
+    }
+}
+
+unsafe fn sid_text(sid: PSID) -> Option<String> {
+    unsafe {
+        let mut p = PWSTR::null();
+        ConvertSidToStringSidW(sid, &mut p).ok()?;
+        let s = p.to_string().ok();
+        LocalFree(Some(HLOCAL(p.0 as _)));
+        s
+    }
+}
+
+/// Only this user and the Windows shell panel may connect.
+fn access_rule() -> Option<String> {
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+        let _close = OwnedHandle::from_raw_handle(token.0);
+        let mut n = 0;
+        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut n);
+        let mut buf = vec![0u64; (n as usize).div_ceil(8)];
+        GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr() as _), n, &mut n).ok()?;
+        let user = sid_text((*(buf.as_ptr() as *const TOKEN_USER)).User.Sid)?;
+        let package = DeriveAppContainerSidFromAppContainerName(&HSTRING::from(SHELL_PACKAGE)).ok()?;
+        let shell = sid_text(package);
+        FreeSid(package);
+        Some(format!("D:P(A;;GA;;;{user})(A;;GRGW;;;{})S:(ML;;NW;;;LW)", shell?))
+    }
+}
+
+pub struct Pipe(HANDLE);
+unsafe impl Send for Pipe {}
+
+impl Pipe {
+    pub fn claim() -> Option<Pipe> {
+        unsafe {
+            let mut sd = PSECURITY_DESCRIPTOR::default();
+            let rule = HSTRING::from(access_rule()?);
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(&rule, SDDL_REVISION_1, &mut sd, None).ok()?;
+            let sa = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: sd.0,
+                bInheritHandle: false.into(),
+            };
+            let h = CreateNamedPipeW(
+                w!(r"\\.\pipe\past100"),
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                4096,
+                4096,
+                0,
+                Some(&sa),
+            );
+            LocalFree(Some(HLOCAL(sd.0)));
+            (!h.is_invalid()).then_some(Pipe(h))
+        }
+    }
+
+    pub fn serve(self, shared: Arc<Shared>) {
+        sessions::init_com();
+        let mut apps = Apps { shared, list: vec![], read: None };
+        loop {
+            unsafe {
+                if let Err(e) = ConnectNamedPipe(self.0, None)
+                    && e.code() != ERROR_PIPE_CONNECTED.to_hresult()
+                {
+                    std::thread::sleep(Duration::from_millis(200));
+                    let _ = DisconnectNamedPipe(self.0);
+                    continue;
+                }
+                let file = File::from_raw_handle(self.0.0);
+                talk(&file, &mut apps);
+                // The handle is reused for the next connection, so it must stay open.
+                let _ = file.into_raw_handle();
+                let _ = DisconnectNamedPipe(self.0);
+            }
+        }
+    }
+}
+
+fn talk(file: &File, apps: &mut Apps) {
+    let mut reader = BufReader::new(file);
+    loop {
+        let mut line = String::new();
+        let n = std::io::Read::take(&mut reader, MAX_LINE).read_line(&mut line);
+        if !matches!(n, Ok(n) if n > 0) || !line.ends_with('\n') {
+            return;
+        }
+        let reply = match apps.answer(line.trim_end_matches(['\r', '\n'])) {
+            Some(p) => format!("LEVEL\t{p:.6}\n"),
+            None => "NONE\n".to_string(),
+        };
+        let mut out = file;
+        if out.write_all(reply.as_bytes()).is_err() {
+            return;
+        }
+    }
+}
+
+struct Apps {
+    shared: Arc<Shared>,
+    list: Vec<Session>,
+    read: Option<Instant>,
+}
+
+impl Apps {
+    fn answer(&mut self, line: &str) -> Option<f64> {
+        let (verb, rest) = line.split_once('\t')?;
+        if rest == MAIN || rest.ends_with("\t@main") {
+            let v = sessions::main_volume()?;
+            return match (verb, rest.split_once('\t')) {
+                ("GET", None) => sessions::main_percent(&v),
+                ("SET", Some((p, MAIN))) => sessions::set_main_percent(&v, percent(p)?),
+                _ => None,
+            };
+        }
+        // The panel asks about all rows at once, so one scan serves them all.
+        if self.read.is_none_or(|t| t.elapsed() > Duration::from_millis(400)) {
+            self.list = sessions::scan();
+            self.read = Some(Instant::now());
+        }
+        match verb {
+            "GET" => {
+                let app = self.find(rest)?;
+                let now = self.list.iter().find(|s| s.app == app)?.percent()?;
+                let mut levels = self.shared.levels.lock().unwrap();
+                // Changed somewhere else since we set it: that is the new choice.
+                if levels.get(&app).is_some_and(|p| (p - now).abs() > 0.004) {
+                    levels.set(&app, now);
+                }
+                Some(now)
+            }
+            "SET" => {
+                let (number, label) = rest.split_once('\t')?;
+                let percent = percent(number)?;
+                let app = self.find(label)?;
+                let mut any = false;
+                for s in self.list.iter().filter(|s| s.app == app) {
+                    any |= s.set_percent(percent);
+                }
+                if !any {
+                    self.read = None;
+                    return None;
+                }
+                self.shared.levels.lock().unwrap().set(&app, percent);
+                Some(percent)
+            }
+            _ => None,
+        }
+    }
+
+    fn find(&self, label: &str) -> Option<String> {
+        matching::best(label, self.list.iter().map(|s| (s.app.as_str(), s.names.as_slice()))).map(str::to_string)
+    }
+}

@@ -1,0 +1,118 @@
+// Runs inside the Windows shell process that hosts the volume mixer. Watches
+// for the volume sliders, main and per app, and gives each one a 0.01% range.
+#include <windows.h>
+#include <unknwn.h>
+#include <ocidl.h>
+#include <xamlOM.h>
+#undef GetCurrentTime
+#include <winrt/base.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.h>
+#include <winrt/Windows.UI.Core.h>
+#include <winrt/Windows.UI.Input.h>
+#include <winrt/Windows.UI.Xaml.h>
+#include <winrt/Windows.UI.Xaml.Automation.h>
+#include <winrt/Windows.UI.Xaml.Controls.h>
+#include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
+#include <winrt/Windows.UI.Xaml.Input.h>
+#include <winrt/Windows.UI.Xaml.Media.h>
+#include <winrt/Windows.UI.Xaml.Shapes.h>
+#include <chrono>
+#include <cstdio>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#ifdef PAST100_LOG
+static void Log(const wchar_t* fmt, ...) {
+    static std::mutex m;
+    std::lock_guard lock(m);
+    static FILE* f = [] {
+        wchar_t dir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, dir);
+        return _wfsopen((std::wstring(dir) + L"past100.log").c_str(), L"w, ccs=UTF-8", _SH_DENYNO);
+    }();
+    if (!f) return;
+    va_list a;
+    va_start(a, fmt);
+    vfwprintf(f, fmt, a);
+    va_end(a);
+    fputwc(L'\n', f);
+    fflush(f);
+}
+#else
+#define Log(...) ((void)0)
+#endif
+
+#include "ids.h"
+#include "link.h"
+#include "scale.h"
+#include "row.h"
+#ifdef PAST100_LOG
+#include "selftest.h"
+#endif
+
+struct Addon : winrt::implements<Addon, IObjectWithSite, IVisualTreeServiceCallback2, winrt::non_agile> {
+    winrt::com_ptr<IUnknown> site;
+
+    HRESULT STDMETHODCALLTYPE SetSite(IUnknown* s) noexcept override {
+        site.copy_from(s);
+        if (!s) return S_OK;
+        auto tree = site.try_as<IVisualTreeService3>();
+        if (!tree) return E_NOINTERFACE;
+        // Advising from this thread can deadlock with the UI thread.
+        std::thread([self = get_strong(), tree] {
+            [[maybe_unused]] HRESULT hr = tree->AdviseVisualTreeChange(self.get());
+            Log(L"attached %08X", (unsigned)hr);
+        }).detach();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetSite(REFIID iid, void** out) noexcept override {
+        *out = nullptr;
+        return site ? site->QueryInterface(iid, out) : E_FAIL;
+    }
+    HRESULT STDMETHODCALLTYPE OnVisualTreeChange(ParentChildRelation, VisualElement e,
+                                                 VisualMutationType t) noexcept override {
+        if (t != Add) return S_OK;
+        const bool main = e.Type && !wcscmp(e.Type, L"QuickActions.AsyncVolumeSlider");
+        if (!main && (!e.Name || wcscmp(e.Name, L"AppVolumeLevel"))) return S_OK;
+        Guard([&] {
+            winrt::com_ptr<::IInspectable> o;
+            winrt::check_hresult(site.as<IXamlDiagnostics>()->GetIInspectableFromHandle(e.Handle, o.put()));
+            auto s = o.try_as<XC::Slider>();
+            if (!s) return;
+            // The tree must not change during this call, and the row still needs its data.
+            s.Dispatcher().RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Low, [s, main] {
+                Guard([&] {
+                    [[maybe_unused]] auto row = AttachRow(s, main);
+#ifdef PAST100_LOG
+                    if (row) SelfTest(row);
+#endif
+                });
+            });
+        });
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnElementStateChanged(InstanceHandle, VisualElementState, LPCWSTR) noexcept override {
+        return S_OK;
+    }
+};
+
+struct Factory : winrt::implements<Factory, IClassFactory> {
+    HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer, REFIID iid, void** out) noexcept override {
+        *out = nullptr;
+        if (outer) return CLASS_E_NOAGGREGATION;
+        return winrt::make<Addon>().as(iid, out);
+    }
+    HRESULT STDMETHODCALLTYPE LockServer(BOOL) noexcept override { return S_OK; }
+};
+
+STDAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void** out) {
+    *out = nullptr;
+    if (clsid != CLSID_Past100Addon) return CLASS_E_CLASSNOTAVAILABLE;
+    return winrt::make<Factory>().as(iid, out);
+}
+STDAPI DllCanUnloadNow() { return S_FALSE; }

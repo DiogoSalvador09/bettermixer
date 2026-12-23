@@ -1,0 +1,50 @@
+//! The level chosen for each app, kept on disk.
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+pub struct Levels {
+    path: PathBuf,
+    map: BTreeMap<String, f64>,
+}
+
+impl Levels {
+    pub fn open(path: PathBuf) -> Levels {
+        let map = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        Levels { path, map }
+    }
+    pub fn default_path() -> PathBuf {
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Past100").join("levels.json")
+    }
+    pub fn get(&self, app: &str) -> Option<f64> {
+        self.map.get(app).copied()
+    }
+    pub fn set(&mut self, app: &str, percent: f64) {
+        if self.map.insert(app.to_string(), percent) != Some(percent) {
+            self.save();
+        }
+    }
+    /// Written to a second file and swapped in, so a crash can't leave half a file.
+    fn save(&self) {
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = self.path.with_extension("json.tmp");
+        if let Ok(s) = serde_json::to_string_pretty(&self.map) {
+            let _ = std::fs::write(&tmp, s).and_then(|_| std::fs::rename(&tmp, &self.path));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Levels;
+    #[test]
+    fn survives_reopening() {
+        let p = std::env::temp_dir().join(format!("past100-test-{}.json", std::process::id()));
+        Levels::open(p.clone()).set("a.exe", 0.05);
+        assert_eq!(Levels::open(p.clone()).get("a.exe"), Some(0.05));
+        std::fs::write(&p, "{broken").unwrap();
+        assert_eq!(Levels::open(p.clone()).get("a.exe"), None);
+        let _ = std::fs::remove_file(p);
+    }
+}
