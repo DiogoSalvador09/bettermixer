@@ -1,0 +1,143 @@
+<div align="center">
+
+# Past 100%
+
+**Finer volume control inside the Windows 11 volume mixer. Set any app, or the whole PC, as low as 0.01%.**
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-111111?style=flat-square)](LICENSE)
+[![Platform: Windows 11 23H2](https://img.shields.io/badge/platform-Windows%2011%2023H2-111111?style=flat-square)](#requirements)
+[![Built with Rust and C++](https://img.shields.io/badge/built%20with-Rust%20%2B%20C%2B%2B-111111?style=flat-square&logo=rust&logoColor=white)](#how-it-works)
+[![Status: early](https://img.shields.io/badge/status-early-111111?style=flat-square)](#status)
+
+<br>
+
+<img src="docs/mixer.png" width="356" alt="The Windows 11 volume mixer with Past 100% sliders, each showing its volume as a number">
+
+</div>
+
+<br>
+
+Windows moves volume in steps of 1%. With sensitive headphones, 1% can still be too loud, and the next step down is silence. Past 100% replaces the sliders in the mixer you already use with ones that go down to 0.01%.
+
+There is no extra window. Press <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>V</kbd> and the sliders are there.
+
+## Contents
+
+- [Status](#status)
+- [Features](#features)
+- [Requirements](#requirements)
+- [Install](#install)
+- [Usage](#usage)
+- [How it works](#how-it-works)
+- [Privacy and safety](#privacy-and-safety)
+- [Known limits](#known-limits)
+- [Development](#development)
+- [Uninstall](#uninstall)
+- [License](#license)
+
+## Status
+
+This is an early version. The quiet half works. **Boosting an app above 100%, which the project is named after, is not built yet**, so sliders stop at 100% for now.
+
+- [x] 0.01% to 100% for every app and for the main volume
+- [ ] Boost test on real apps
+- [ ] Boost up to 300%, with a limiter
+- [ ] Windows 11 24H2 and later
+- [ ] Installer and start at login
+
+## Features
+
+| | |
+|---|---|
+| **Below 1%** | The first part of every slider covers 0.01% to 1%, with a small mark at 1%. |
+| **Per app and whole PC** | Works on each app in the mixer and on the main volume in quick settings. |
+| **Type a number** | Click the percentage and enter a value such as `0.3`. |
+| **Fine steps** | The mouse wheel and arrow keys move in small steps that get finer as you go lower. |
+| **Remembers each app** | An app gets its level back when it opens again. |
+| **Adds no delay** | It only sets the volume Windows already has. No audio is recorded or processed. |
+| **Light** | A few MB of memory and close to no CPU while idle. |
+
+<div align="center">
+<img src="docs/scale.svg" width="720" alt="Three sliders at 0.3%, 18% and 65%. The first 15% of each slider covers 0.01% to 1%, and the rest is evenly spaced up to 100%.">
+</div>
+
+## Requirements
+
+- Windows 11 23H2, 64-bit. This is the only version tested. 24H2 moved the mixer to another process and is not supported yet.
+- To build it: [Rust](https://rustup.rs) 1.88 or later, and [Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022) with **Desktop development with C++**.
+
+## Install
+
+There is no download yet, so build it from source:
+
+```bat
+git clone https://github.com/DiogoSalvador09/past-100
+cd past-100
+build.cmd
+build\past100.exe
+```
+
+No administrator rights are needed. Nothing appears when it starts. Open the mixer to see it. It does not start with Windows yet, so run it again after a restart.
+
+## Usage
+
+| To do this | Do this |
+|---|---|
+| Open the mixer | <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>V</kbd>, then scroll to **Volume mixer** |
+| Change the main volume | <kbd>Win</kbd> + <kbd>A</kbd> |
+| Enter an exact level | Click the percentage, type, press <kbd>Enter</kbd>. <kbd>Esc</kbd> cancels. |
+| Move in small steps | Mouse wheel over a slider, or arrow keys when it is selected |
+
+| Range | Step |
+|---|---|
+| 0.01% to 0.1% | 0.01% |
+| 0.1% to 1% | 0.05% |
+| 1% to 100% | 1% |
+
+To stop it, end `past100` in Task Manager. The normal Windows sliders come back.
+
+## How it works
+
+Windows accepts app volumes far below 1%. Its own slider just doesn't offer them. Past 100% has two parts:
+
+- **The add-on** (`addon/`, C++) runs inside the Windows panel that shows the mixer. It hides each Windows slider and puts its own in the same place. It is loaded with `InitializeXamlDiagnosticsEx`, the Windows API that XAML debugging tools use.
+- **The background app** (`src/`, Rust) sets the volumes, remembers them, and loads the add-on again whenever the panel restarts. The panel itself isn't allowed to control audio, so the add-on asks the background app over a local pipe.
+
+If the background app stops, or a row can't be matched to an app with certainty, that row goes back to the normal Windows slider.
+
+## Privacy and safety
+
+- It makes no network connections and collects nothing.
+- Your levels are kept in `%LOCALAPPDATA%\Past100\levels.json`.
+- Only your Windows account and the Windows panel can connect to the pipe.
+- Nothing is loaded into the apps you listen to, and no driver is installed.
+- It does load code into a Windows shell process, using an API meant for debugging. Antivirus or anti-cheat software may object to that.
+
+## Known limits
+
+- A Windows update can change the mixer and stop the sliders from appearing until this project is updated.
+- How low the main volume really goes depends on the sound device. One device used in testing barely got quieter below 0.5%. App sliders don't have this limit.
+- The volume page in the Settings app is not changed.
+
+## Development
+
+| Command | What it does |
+|---|---|
+| `build.cmd` | Runs the slider scale tests and builds everything into `build\` |
+| `cargo test` | Tests app matching and saved levels |
+| `pipe-test.ps1` | Measures the background app's speed. Needs `past100` running and the mixer not opened since it started. |
+| `build.cmd log`, then `dev-test.ps1` | Opens the real mixer and lets the add-on test its own controls on a silent test app |
+
+Stop `past100` and restart `ShellExperienceHost` before rebuilding, because Windows keeps the add-on's file in use.
+
+Bug reports are welcome. Please include your Windows version from `winver`.
+
+## Uninstall
+
+1. Set any app you want back to normal to 100% in the mixer. Windows keeps the last level by itself.
+2. End `past100` in Task Manager, then sign out and back in.
+3. Delete the project folder and `%LOCALAPPDATA%\Past100`.
+
+## License
+
+[MIT](LICENSE). Not made by or affiliated with Microsoft.

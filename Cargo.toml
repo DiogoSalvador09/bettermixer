@@ -2,7 +2,10 @@
 name = "past100"
 version = "0.1.0"
 edition = "2024"
-description = "Per-app volume from 0.01%, inside the Windows volume mixer"
+description = "Finer volume control inside the Windows 11 volume mixer, down to 0.01%"
+license = "MIT"
+repository = "https://github.com/DiogoSalvador09/past-100"
+rust-version = "1.88"
 default-run = "past100"
 
 [dependencies]
