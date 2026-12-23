@@ -57,7 +57,8 @@ This is an early version, tested on one PC.
 | **Above 100%** | Boosts an app up to 300%. A limiter keeps loud moments from clipping. |
 | **No nasty surprises** | Sliders stop at 100% and need a clear extra push to go on. One move adds at most 25%. |
 | **Below 1%** | The first part of every slider covers 0.01% to 1%, with a small mark at 1%. |
-| **Per app and whole PC** | Works on each app in the mixer and on the main volume in quick settings. |
+| **Per app and whole PC** | Works on each app and on the main volume. |
+| **In both places** | The mixer under <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>V</kbd>, and **System > Sound > Volume mixer** in Settings. |
 | **Type a number** | Click the percentage and enter a value such as `0.3`. |
 | **Fine steps** | The arrow keys move in small steps that get finer as you go lower. The mouse wheel does the same on the main volume. |
 | **Remembers each app** | An app gets its level back when it opens again. |
@@ -95,7 +96,7 @@ build\bettermixer.exe
 
 | To do this | Do this |
 |---|---|
-| Open the mixer | <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>V</kbd>, then scroll to **Volume mixer** |
+| Open the mixer | <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>V</kbd>, then scroll to **BetterMixer** |
 | Change the main volume | <kbd>Win</kbd> + <kbd>A</kbd> |
 | Enter an exact level | Click the percentage, type, press <kbd>Enter</kbd>. <kbd>Esc</kbd> cancels. |
 | Move in small steps | Arrow keys when a slider is selected, or the mouse wheel over the main volume |
@@ -117,7 +118,7 @@ To turn it off, open `bettermixer.exe` again and choose **Yes**. The normal Wind
 
 Windows accepts app volumes far below 1%. Its own slider just doesn't offer them. BetterMixer has two parts:
 
-- **The add-on** (`addon/`, C++) runs inside the Windows panel that shows the mixer. It hides each Windows slider and puts its own in the same place. It is loaded with `InitializeXamlDiagnosticsEx`, the Windows API that XAML debugging tools use.
+- **The add-on** (`addon/`, C++) runs inside the Windows panel that shows the mixer, and inside the Settings app. It hides each Windows slider and puts its own in the same place. It is loaded with `InitializeXamlDiagnosticsEx`, the Windows API that XAML debugging tools use.
 - **The background app** (`src/`, Rust) sets the volumes, remembers them, and loads the add-on again whenever the panel restarts. The panel itself isn't allowed to control audio, so the add-on asks the background app over a local pipe.
 
 Windows refuses app volumes above 100%. To boost an app, the background app turns it down to 1%, captures that app's sound with [process loopback](https://learn.microsoft.com/windows/win32/api/audioclientactivationparams/ns-audioclientactivationparams-audioclient_process_loopback_params), amplifies it and plays it on the same output. The captured sound is never stored.
@@ -153,7 +154,7 @@ Measured on one Windows 11 23H2 PC with seven apps in the mixer. CPU is a share 
 - Your levels are kept in `%LOCALAPPDATA%\BetterMixer\levels.json`.
 - Only your Windows account and the Windows panel can connect to the pipe.
 - Nothing is loaded into the apps you listen to, and no driver is installed.
-- It does load code into a Windows shell process, using an API meant for debugging. Antivirus or anti-cheat software may object to that.
+- It does load code into a Windows shell process and the Settings app, using an API meant for debugging. Antivirus or anti-cheat software may object to that.
 
 ## Known limits
 
@@ -164,7 +165,7 @@ Measured on one Windows 11 23H2 PC with seven apps in the mixer. CPU is a share 
 - System sounds and the main volume can't be boosted.
 - If a boosted app is opened while BetterMixer isn't running, it can start at 1%. Start BetterMixer, or raise the app in the mixer.
 - Recording software that captures a boosted app directly gets the turned-down sound.
-- The volume page in the Settings app is not changed.
+- In Settings, an app that plays on two outputs has two rows. Both show and change the same level.
 
 ## Development
 

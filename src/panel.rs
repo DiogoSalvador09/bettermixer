@@ -12,7 +12,10 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{GUID, HRESULT, HSTRING, PCWSTR, s, w};
 
-const HOST: &str = "ShellExperienceHost.exe";
+/// The mixer and quick settings.
+const PANEL: &str = "ShellExperienceHost.exe";
+/// The volume mixer page in Settings.
+const SETTINGS: &str = "SystemSettings.exe";
 pub const ADDON: &str = "bettermixer_addon.dll";
 /// Same value as addon/ids.h.
 const CLSID: GUID = GUID::from_u128(0x6b0f3c52_8e0b_4c57_9a41_2d1e7f5a9c10);
@@ -23,7 +26,7 @@ fn text(raw: &[u16]) -> String {
     String::from_utf16_lossy(raw.split(|c| *c == 0).next().unwrap_or_default())
 }
 
-fn host_pid() -> Option<u32> {
+fn host_pid(exe: &str) -> Option<u32> {
     unsafe {
         let session = |pid| {
             let mut s = 0;
@@ -35,7 +38,7 @@ fn host_pid() -> Option<u32> {
         let mut found = None;
         let mut more = Process32FirstW(snap, &mut e).is_ok();
         while more {
-            if text(&e.szExeFile).eq_ignore_ascii_case(HOST) && session(e.th32ProcessID) == mine {
+            if text(&e.szExeFile).eq_ignore_ascii_case(exe) && session(e.th32ProcessID) == mine {
                 found = Some(e.th32ProcessID);
                 break;
             }
@@ -52,16 +55,16 @@ fn attached(signal: &HSTRING) -> bool {
     unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, signal) }.map(|h| unsafe { CloseHandle(h) }).is_ok()
 }
 
-static OPENED: Mutex<Option<Sender<()>>> = Mutex::new(None);
+static OPENED: Mutex<Vec<Sender<()>>> = Mutex::new(vec![]);
 
 unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, window: HWND, _: i32, _: i32, _: u32, _: u32) {
     let mut class = [0u16; 64];
     unsafe { GetClassNameW(window, &mut class) };
-    // Windows' own panels and Store apps. The mixer is one of them.
-    if text(&class) == "Windows.UI.Core.CoreWindow"
-        && let Some(tx) = &*OPENED.lock().unwrap()
-    {
-        let _ = tx.send(());
+    // Windows' own panels, and Settings and Store apps.
+    if matches!(text(&class).as_str(), "Windows.UI.Core.CoreWindow" | "ApplicationFrameWindow") {
+        for tx in OPENED.lock().unwrap().iter() {
+            let _ = tx.send(());
+        }
     }
 }
 
@@ -76,13 +79,7 @@ struct Pace {
 impl Pace {
     fn new(quick: Duration) -> Self {
         let (tx, opened) = channel();
-        *OPENED.lock().unwrap() = Some(tx);
-        std::thread::spawn(|| unsafe {
-            let event = EVENT_SYSTEM_FOREGROUND;
-            SetWinEventHook(event, event, None, Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
-            let mut m = MSG::default();
-            while GetMessageW(&mut m, None, 0, 0).as_bool() {}
-        });
+        OPENED.lock().unwrap().push(tx);
         Self { opened, since: Instant::now(), quick }
     }
 
@@ -130,26 +127,49 @@ fn load(init: Init, pid: u32, dll: &HSTRING) -> bool {
     false
 }
 
+/// A program that ended by crashing, not by being closed.
+fn crashed(host: HANDLE) -> bool {
+    let mut code = 0;
+    unsafe { GetExitCodeProcess(host, &mut code) }.is_ok() && code >> 28 == 0xC
+}
+
 pub fn keep_loaded() {
     crate::sessions::init_com();
     let Some(dll) = std::env::current_exe().ok().map(|p| p.with_file_name(ADDON)).filter(|p| p.exists()) else {
         return;
     };
-    let dll = HSTRING::from(dll.as_os_str());
     let Some(sid) = crate::server::shell_sid() else { return };
-    let signal = HSTRING::from(format!(r"AppContainerNamedObjects\{sid}\bettermixer-attached"));
     let init: Init = unsafe {
         let Ok(xaml) = LoadLibraryExW(w!("Windows.UI.Xaml.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else { return };
         let Some(f) = GetProcAddress(xaml, s!("InitializeXamlDiagnosticsEx")) else { return };
         std::mem::transmute(f)
     };
+    let dll = HSTRING::from(dll.as_os_str());
+    let copy = dll.clone();
+    std::thread::spawn(move || {
+        crate::sessions::init_com();
+        watch(SETTINGS, init, &copy, |pid| format!("bettermixer-attached-{pid}"));
+    });
+    std::thread::spawn(move || {
+        crate::sessions::init_com();
+        watch(PANEL, init, &dll, |_| format!(r"AppContainerNamedObjects\{sid}\bettermixer-attached"));
+    });
+    unsafe {
+        let event = EVENT_SYSTEM_FOREGROUND;
+        SetWinEventHook(event, event, None, Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, None, 0, 0).as_bool() {}
+    }
+}
+
+fn watch(exe: &str, init: Init, dll: &HSTRING, signal: impl Fn(u32) -> String) {
     // Test builds can look faster, to load as early as possible.
     let fast = cfg!(debug_assertions) && std::env::var_os("BETTERMIXER_EARLY").is_some();
     let mut pace = Pace::new(Duration::from_millis(if fast { 10 } else { 100 }));
-    let mut quick_deaths = 0;
+    let mut crashes = 0;
     // Three quick crashes in a row and we stop: a working panel matters more.
-    while quick_deaths < 3 {
-        let host = host_pid().and_then(|pid| {
+    while crashes < 3 {
+        let host = host_pid(exe).and_then(|pid| {
             let access = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
             unsafe { OpenProcess(access, false, pid) }.ok().map(|h| (pid, h))
         });
@@ -158,11 +178,10 @@ pub fn keep_loaded() {
             continue;
         };
         let start = Instant::now();
-        let worked = attach(init, pid, host, &dll, &signal, &mut pace);
-        unsafe {
-            WaitForSingleObject(host, INFINITE);
-            let _ = CloseHandle(host);
-        }
-        quick_deaths = if worked && start.elapsed() < Duration::from_secs(15) { quick_deaths + 1 } else { 0 };
+        let worked = attach(init, pid, host, dll, &HSTRING::from(signal(pid)), &mut pace);
+        unsafe { WaitForSingleObject(host, INFINITE) };
+        let quick = worked && crashed(host) && start.elapsed() < Duration::from_secs(15);
+        crashes = if quick { crashes + 1 } else { 0 };
+        let _ = unsafe { CloseHandle(host) };
     }
 }

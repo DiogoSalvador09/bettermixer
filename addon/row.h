@@ -10,6 +10,26 @@ using X::Automation::AutomationProperties;
 constexpr double kTicks = 1000;       // slider positions
 constexpr wchar_t kHostName[] = L"BetterMixerRow";
 
+// The add-on runs in two places: the mixer panel, and the Settings app.
+inline bool InSettings() {
+    static const bool yes = [] {
+        wchar_t path[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, path, MAX_PATH);
+        return std::wstring(path).find(L"SystemSettings.exe") != std::wstring::npos;
+    }();
+    return yes;
+}
+
+// Settings puts each row's process number in its slider's id. Gives the text
+// the background app understands, or nothing for unrelated sliders.
+inline std::wstring SettingsLabel(X::DependencyObject const& slider) {
+    const std::wstring id(AutomationProperties::GetAutomationId(slider)), before = L"SystemSettings_Audio_Mixer_App", after = L"_Slider";
+    if (id == L"SystemSettings_Audio_Output_VolumeValue_Slider") return L"@main";
+    if (id.size() <= before.size() + after.size() || id.compare(0, before.size(), before) ||
+        id.compare(id.size() - after.size(), after.size(), after)) return {};
+    return L"@pid " + id.substr(before.size(), id.size() - before.size() - after.size());
+}
+
 // An error escaping an event handler would take the whole panel down.
 template <typename F>
 void Guard(F&& f) noexcept {
@@ -40,9 +60,26 @@ struct Row : std::enable_shared_from_this<Row> {
     // go dead while the element is still on screen. The other weak ones have some.
     XC::TextBlock number{nullptr};
     bool main = false;                // the PC's own volume, not an app's
+    winrt::weak_ref<XC::TextBlock> text;  // the number Settings shows itself
+    winrt::weak_ref<XC::ProgressBar> meter;  // and its sound meter, behind the main slider
+    std::wstring shown;               // whose level is on screen
+
+    // The panel's "Volume mixer" heading. Ours while our sliders are.
+    static inline winrt::weak_ref<XC::TextBlock> heading;
+    static inline winrt::hstring heading_was;
+    static void Heading(bool ours) {
+        auto h = heading.get();
+        if (!h || (h.Text() == L"BetterMixer") == ours) return;
+        if (ours) heading_was = h.Text();
+        h.Text(ours ? winrt::hstring(L"BetterMixer") : heading_was);
+    }
 
     std::wstring Label() const {
         if (main) return L"@main";
+        if (InSettings()) {
+            auto n = native.get();
+            return n ? SettingsLabel(n) : L"";
+        }
         auto b = icon.get();
         return b ? std::wstring(AutomationProperties::GetName(b)) : L"";
     }
@@ -55,6 +92,9 @@ struct Row : std::enable_shared_from_this<Row> {
         if (ours != (h.Visibility() == X::Visibility::Visible)) Log(L"%s: %s slider", Label().c_str(), ours ? L"our" : L"Windows");
         h.Visibility(ours ? X::Visibility::Visible : X::Visibility::Collapsed);
         n.Visibility(ours ? X::Visibility::Collapsed : X::Visibility::Visible);
+        if (auto t = text.get()) t.Visibility(n.Visibility());
+        if (auto m = meter.get()) m.Opacity(ours ? 0 : 1);
+        if (!main) Heading(ours);
     }
 
     // Last level seen for each row, so a reopened mixer is right at once. All
@@ -74,7 +114,7 @@ struct Row : std::enable_shared_from_this<Row> {
             quiet = true;
             s.Value(scale::ToPosition(p, top) * kTicks);
             quiet = false;
-            AutomationProperties::SetName(s, (main ? winrt::hstring(L"Volume") : winrt::hstring(Label())) + L" " + text);
+            AutomationProperties::SetName(s, (main || InSettings() ? winrt::hstring(L"Volume") : winrt::hstring(Label())) + L" " + text);
         }
         const bool loud = p > 100.001;
         if (auto t = number) {
@@ -121,6 +161,9 @@ struct Row : std::enable_shared_from_this<Row> {
 
     void Refresh() {
         auto label = Label();
+        // Settings reuses rows for other apps while scrolling.
+        if (label != shown) touched = 0;
+        shown = label;
         if (!label.empty()) Link::Get().Read(label, OnReply(false));
     }
 
@@ -147,7 +190,7 @@ struct Row : std::enable_shared_from_this<Row> {
         b.VerticalAlignment(X::VerticalAlignment::Center);
         b.HorizontalAlignment(X::HorizontalAlignment::Right);
         AutomationProperties::SetName(b, L"Volume percent");
-        XC::Grid::SetColumn(b, 1);
+        XC::Grid::SetColumn(b, InSettings() ? 0 : 1);
         b.PreviewKeyDown([row = shared_from_this()](auto&&, X::Input::KeyRoutedEventArgs const& a) {
             Guard([&] {
                 using K = winrt::Windows::System::VirtualKey;
@@ -193,6 +236,9 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
         if (!icon) icon = c.try_as<XC::Button>();
     }
     if (!icon) return {};
+    XC::TextBlock text{nullptr};
+    if (InSettings()) for (auto const& c : grid.Children()) if (!text) text = c.try_as<XC::TextBlock>();
+    if (InSettings() && !text) return {};
 
     auto row = std::make_shared<Row>();
     row->main = main;
@@ -200,13 +246,25 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
     XC::Grid host;
     host.Name(kHostName);
     host.Visibility(X::Visibility::Collapsed);
-    XC::Grid::SetColumn(host, XC::Grid::GetColumn(native));
-    XC::Grid::SetColumnSpan(host, XC::Grid::GetColumnSpan(native));
+    // In Settings the number goes where Windows has it, left of the slider.
+    const int number_at = text ? 0 : 1, slider_at = text ? 1 : 0;
+    const int from = text ? XC::Grid::GetColumn(text) : XC::Grid::GetColumn(native);
+    XC::Grid::SetColumn(host, from);
+    XC::Grid::SetColumnSpan(host, XC::Grid::GetColumn(native) - from + XC::Grid::GetColumnSpan(native));
     XC::ColumnDefinition wide, narrow;
     wide.Width({1, X::GridUnitType::Star});
     narrow.Width({54, X::GridUnitType::Pixel});
-    host.ColumnDefinitions().Append(wide);
-    host.ColumnDefinitions().Append(narrow);
+    if (text) {
+        // These columns are as wide as what is in them. Together ours are no
+        // wider than Windows' own, or the row would break onto two lines.
+        const double w = native.ActualWidth() - 34;
+        wide.Width({w > 100 ? w : 166, X::GridUnitType::Pixel});
+        host.ColumnDefinitions().Append(narrow);
+        host.ColumnDefinitions().Append(wide);
+    } else {
+        host.ColumnDefinitions().Append(wide);
+        host.ColumnDefinitions().Append(narrow);
+    }
 
     // Small marks under the track at the 1% and 100% stops.
     std::vector<std::pair<X::Shapes::Rectangle, double>> marks;
@@ -219,6 +277,7 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
         mark.VerticalAlignment(X::VerticalAlignment::Center);
         mark.IsHitTestVisible(false);
         mark.Opacity(0.55);
+        XC::Grid::SetColumn(mark, slider_at);
         host.Children().Append(mark);
         marks.emplace_back(mark, at);
     }
@@ -231,6 +290,7 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
     s.IsThumbToolTipEnabled(false);
     s.VerticalAlignment(native.VerticalAlignment());
     s.Margin(native.Margin());
+    XC::Grid::SetColumn(s, slider_at);
     host.Children().Append(s);
 
     XC::Button v;
@@ -241,14 +301,16 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
     v.BorderThickness({0, 0, 0, 0});
     v.MinWidth(0);
     XC::TextBlock number;
-    number.FontSize(12);
+    number.FontSize(text ? text.FontSize() : 12);
     // Text made in code is black by default, even on a dark panel.
     number.Foreground(v.Foreground());
     v.Content(number);
-    XC::Grid::SetColumn(v, 1);
+    XC::Grid::SetColumn(v, number_at);
     host.Children().Append(v);
 
     row->native = native;
+    if (text) row->text = text;
+    if (InSettings()) for (auto const& c : grid.Children()) if (auto m = c.try_as<XC::ProgressBar>()) row->meter = m;
     row->icon = icon;
     row->slider = s;
     row->value = v;
@@ -288,8 +350,8 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
         });
     });
     host.Background(X::Media::SolidColorBrush(winrt::Windows::UI::Colors::Transparent()));
-    // Only for the main volume. In the mixer the wheel scrolls the list.
-    if (main) host.PointerWheelChanged([row](auto&&, X::Input::PointerRoutedEventArgs const& a) {
+    // Only for the main volume. Elsewhere the wheel scrolls the page.
+    if (main && !InSettings()) host.PointerWheelChanged([row](auto&&, X::Input::PointerRoutedEventArgs const& a) {
         Guard([&] {
             int d = a.GetCurrentPoint(nullptr).Properties().MouseWheelDelta();
             if (!d || row->percent < 0) return;

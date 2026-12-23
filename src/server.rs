@@ -24,10 +24,12 @@ use windows::core::{HSTRING, PWSTR, w};
 
 /// The mixer's process on Windows 11 22H2 and 23H2.
 const SHELL_PACKAGE: &str = "microsoft.windows.shellexperiencehost_cw5n1h2txyewy";
-const CLIENTS: u32 = 3;
+const CLIENTS: u32 = 4;
 const MAX_LINE: u64 = 4096;
 /// Stands for the PC's main volume in place of an app's label.
 const MAIN: &str = "@main";
+/// The Settings app tells us each row's process, as "@pid 1234".
+const PID: &str = "@pid ";
 
 fn percent(s: &str) -> Option<f64> {
     s.parse::<f64>().ok().filter(|p| p.is_finite()).map(|p| p.clamp(0.0, MAX))
@@ -255,6 +257,11 @@ impl Apps {
     }
 
     fn find(&self, label: &str) -> Option<String> {
+        if let Some(pid) = label.strip_prefix(PID) {
+            let pid: u32 = pid.parse().ok()?;
+            let is = |s: &&Session| if pid == 0 { s.app == sessions::SYSTEM_SOUNDS } else { s.pid == pid };
+            return self.list.iter().find(is).map(|s| s.app.clone());
+        }
         matching::best(label, self.list.iter().map(|s| (s.app.as_str(), s.names.as_slice()))).map(str::to_string)
     }
 }

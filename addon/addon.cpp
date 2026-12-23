@@ -99,7 +99,9 @@ struct Addon : winrt::implements<Addon, IObjectWithSite, IVisualTreeServiceCallb
                 if (i == 0 || SUCCEEDED(hr)) Log(L"attached %08X on try %d", (unsigned)hr, i + 1);
                 if (SUCCEEDED(hr)) {
                     // Tells the background app we are really in. Goes away with the panel.
-                    CreateEventW(nullptr, TRUE, TRUE, L"bettermixer-attached");
+                    auto name = std::wstring(L"bettermixer-attached");
+                    if (InSettings()) name += L"-" + std::to_wstring(GetCurrentProcessId());
+                    CreateEventW(nullptr, TRUE, TRUE, name.c_str());
                     return;
                 }
                 Sleep(i < 40 ? 100 : 1000);
@@ -116,17 +118,25 @@ struct Addon : winrt::implements<Addon, IObjectWithSite, IVisualTreeServiceCallb
         SPENT(0);
         if (t != Add) return S_OK;
         const bool main = e.Type && !wcscmp(e.Type, L"QuickActions.AsyncVolumeSlider");
-        if (!main && (!e.Name || wcscmp(e.Name, L"AppVolumeLevel"))) return S_OK;
+        const bool heading = !InSettings() && e.Name && !wcscmp(e.Name, L"MixerGroupTitle");
+        const bool setting = InSettings() && e.Type && !wcscmp(e.Type, L"Windows.UI.Xaml.Controls.Slider");
+        if (!main && !heading && !setting && (!e.Name || wcscmp(e.Name, L"AppVolumeLevel"))) return S_OK;
         Guard([&] {
             winrt::com_ptr<::IInspectable> o;
             winrt::check_hresult(site.as<IXamlDiagnostics>()->GetIInspectableFromHandle(e.Handle, o.put()));
+            if (heading) {
+                if (auto t = o.try_as<XC::TextBlock>()) Row::heading = t;
+                return;
+            }
             auto s = o.try_as<XC::Slider>();
             if (!s) return;
             // The tree must not change during this call, and the row still needs its data.
-            s.Dispatcher().RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Low, [s, main] {
+            s.Dispatcher().RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Low, [s, main, setting] {
                 Guard([&] {
+                    const auto label = setting ? SettingsLabel(s) : std::wstring();
+                    if (setting && label.empty()) return;
                     SPENT(1);
-                    [[maybe_unused]] auto row = AttachRow(s, main);
+                    [[maybe_unused]] auto row = AttachRow(s, main || label == L"@main");
 #ifdef BETTERMIXER_LOG
                     if (row) { Log(L"rows alive %d", Row::alive); Spent::Report(); SelfTest(row); }
 #endif
