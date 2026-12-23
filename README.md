@@ -29,10 +29,12 @@ There is no extra window. Press <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>V</kbd> 
 - [Install](#install)
 - [Usage](#usage)
 - [How it works](#how-it-works)
+- [Resource use](#resource-use)
 - [Privacy and safety](#privacy-and-safety)
 - [Known limits](#known-limits)
 - [Development](#development)
 - [Uninstall](#uninstall)
+- [Built with](#built-with)
 - [License](#license)
 
 ## Status
@@ -55,7 +57,7 @@ This is an early version. The quiet half works. **Boosting an app above 100%, wh
 | **Fine steps** | The mouse wheel and arrow keys move in small steps that get finer as you go lower. |
 | **Remembers each app** | An app gets its level back when it opens again. |
 | **Adds no delay** | It only sets the volume Windows already has. No audio is recorded or processed. |
-| **Light** | A few MB of memory and close to no CPU while idle. |
+| **Light** | About 3 MB of memory and close to no CPU while idle. See [Resource use](#resource-use). |
 
 <div align="center">
 <img src="docs/scale.svg" width="720" alt="Three sliders at 0.3%, 18% and 65%. The first 15% of each slider covers 0.01% to 1%, and the rest is evenly spaced up to 100%.">
@@ -105,6 +107,21 @@ Windows accepts app volumes far below 1%. Its own slider just doesn't offer them
 
 If the background app stops, or a row can't be matched to an app with certainty, that row goes back to the normal Windows slider.
 
+## Resource use
+
+Measured on one Windows 11 23H2 PC with seven apps in the mixer. CPU is a share of one core.
+
+| | |
+|---|---|
+| **CPU, idle** | 0.2% or less |
+| **CPU, dragging a slider** | About 0.7% |
+| **Memory, background app** | About 3 MB private |
+| **Memory added to the Windows panel** | About 4 MB. It did not build up over repeated opens. |
+| **Time to apply a change** | 0.3 ms typical, under 20 ms for 95% of changes |
+| **Disk** | Under 1 MB for the program. Levels are saved once when a drag pauses. |
+| **Network** | None |
+| **Added audio delay** | None |
+
 ## Privacy and safety
 
 - It makes no network connections and collects nothing.
@@ -137,6 +154,27 @@ Bug reports are welcome. Please include your Windows version from `winver`.
 1. Set any app you want back to normal to 100% in the mixer. Windows keeps the last level by itself.
 2. End `past100` in Task Manager, then sign out and back in.
 3. Delete the project folder and `%LOCALAPPDATA%\Past100`.
+
+## Built with
+
+**Libraries**
+
+- [windows-rs](https://github.com/microsoft/windows-rs): Windows APIs from Rust
+- [serde_json](https://github.com/serde-rs/json): reading and writing the saved levels
+- [C++/WinRT](https://github.com/microsoft/cppwinrt): the add-on's sliders
+
+**Windows features**
+
+- [Core Audio session API](https://learn.microsoft.com/windows/win32/coreaudio/core-audio-apis-in-windows-vista): app and main volume
+- [XAML Diagnostics](https://learn.microsoft.com/windows/win32/api/xamlom/nf-xamlom-initializexamldiagnosticsex): loading the add-on into the mixer
+
+**Projects that showed the way**
+
+No code was copied from these.
+
+- [Windows 11 Notification Center Styler](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/windows-11-notification-center-styler.wh.cpp) by m417z: showed that XAML Diagnostics works in this panel
+- [Refined Quick Settings and Sound](https://github.com/HeyOkay/Refined-Quick-Settings-and-Sound) by HeyOkay: a Windhawk mod that reworks the same panel on 24H2
+- [EarTrumpet](https://github.com/File-New-Project/EarTrumpet): the well-known volume mixer for Windows
 
 ## License
 
