@@ -11,7 +11,9 @@
 
 <br>
 
-<img src="docs/scale.svg" width="720" alt="Three sliders at 0.3%, 65% and 180%. Each slider runs from 0.01% to 300%, with stops at 1% and 100%.">
+<img src="docs/mixer.png" width="720" alt="The Windows volume mixer with BetterMixer sliders, from Discord at 0.3% to Netflix at 250%">
+
+<sub>The real mixer. Silent sample apps stand in for the ones shown.</sub>
 
 </div>
 
@@ -87,6 +89,10 @@ No administrator rights are needed. Nothing appears when it starts. Open the mix
 | Change the main volume | <kbd>Win</kbd> + <kbd>A</kbd> |
 | Enter an exact level | Click the percentage, type, press <kbd>Enter</kbd>. <kbd>Esc</kbd> cancels. |
 | Move in small steps | Arrow keys when a slider is selected, or the mouse wheel over the main volume |
+
+<div align="center">
+<img src="docs/type.png" width="720" alt="Typing 0.3 as the volume of an app">
+</div>
 
 | Range | Step |
 |---|---|
