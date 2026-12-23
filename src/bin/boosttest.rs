@@ -107,8 +107,10 @@ fn delays(full: f32) -> Vec<f32> {
         if v[i] > full * 1.2 {
             let p = (i..i + 5).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap();
             let from = p - 90;
-            let first = (from..p - 8).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap();
-            if v[first] > orig * 0.4 && v[first] < orig * 3.0 {
+            let first = (from..p - 14).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap();
+            // The loudest spot must be a peak, not the edge of where we look.
+            let peak = first > from && first < p - 15;
+            if peak && v[first] > orig * 0.4 && v[first] < orig * 3.0 {
                 delays.push((p - first) as f32);
             }
             i = p + 100;
