@@ -11,11 +11,14 @@ $tone = Start-Process "$b\testtone.exe" -ArgumentList 60 -PassThru -WindowStyle 
 if (-not (Get-Process bettermixer -ErrorAction SilentlyContinue)) { Start-Process "$b\bettermixer.exe" }
 $log = "$env:LOCALAPPDATA\Packages\Microsoft.Windows.ShellExperienceHost_cw5n1h2txyewy\AC\Temp\bettermixer.log"
 Start-Sleep -Milliseconds 800
-[K]::Mixer(); Start-Sleep -Milliseconds 4500
+[K]::Mixer()
 if ($Shot) {
+    # A strip of pictures, because the panel closes if you click elsewhere.
     $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $bmp = New-Object Drawing.Bitmap 390, 480; $g = [Drawing.Graphics]::FromImage($bmp)
-    $g.CopyFromScreen($r.Right - 390, $r.Bottom - 530, 0, 0, $bmp.Size); $bmp.Save($Shot); $g.Dispose(); $bmp.Dispose()
+    $bmp = New-Object Drawing.Bitmap 1560, 430; $g = [Drawing.Graphics]::FromImage($bmp); $z = New-Object Drawing.Size 390, 430
+    $at = 2200, 3200, 3900, 4600; $w = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($i in 0..3) { while ($w.ElapsedMilliseconds -lt $at[$i]) { Start-Sleep -Milliseconds 20 }; $g.CopyFromScreen($r.Right - 390, $r.Bottom - 480, 390 * $i, 0, $z) }
+    $bmp.Save($Shot); $g.Dispose(); $bmp.Dispose()
 }
 Start-Sleep -Seconds $Seconds
 if ($KillHelper) {

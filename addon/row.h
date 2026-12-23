@@ -19,7 +19,6 @@ void Guard(F&& f) noexcept {
 struct Row : std::enable_shared_from_this<Row> {
     winrt::weak_ref<XC::Slider> native, slider;
     winrt::weak_ref<XC::Button> icon;
-    winrt::weak_ref<XC::Grid> host;
     winrt::weak_ref<XC::Button> value;
     winrt::weak_ref<XC::TextBox> box;
     X::DispatcherTimer timer{nullptr};
@@ -37,7 +36,9 @@ struct Row : std::enable_shared_from_this<Row> {
     ~Row() { --alive; }
 #endif
     double top = 100;                 // highest percent this slider offers
-    winrt::weak_ref<XC::TextBlock> number, delay;
+    // Held directly. A weak reference to an element without event handlers can
+    // go dead while the element is still on screen. The other weak ones have some.
+    XC::TextBlock number{nullptr}, delay{nullptr};
     bool main = false;                // the PC's own volume, not an app's
 
     std::wstring Label() const {
@@ -47,8 +48,9 @@ struct Row : std::enable_shared_from_this<Row> {
     }
 
     void Use(bool ours) {
-        auto h = host.get();
+        auto s = slider.get();
         auto n = native.get();
+        auto h = s ? s.Parent().try_as<XC::Grid>() : nullptr;
         if (!h || !n) return;
         if (ours != (h.Visibility() == X::Visibility::Visible)) Log(L"%s: %s slider", Label().c_str(), ours ? L"our" : L"Windows");
         h.Visibility(ours ? X::Visibility::Visible : X::Visibility::Collapsed);
@@ -66,13 +68,13 @@ struct Row : std::enable_shared_from_this<Row> {
             AutomationProperties::SetName(s, (main ? winrt::hstring(L"Volume") : winrt::hstring(Label())) + L" " + text);
         }
         const bool loud = p > 100.001;
-        if (auto t = number.get()) {
+        if (auto t = number) {
             t.Text(text);
             if (loud) t.Foreground(X::Media::SolidColorBrush(t.ActualTheme() == X::ElementTheme::Light
                 ? winrt::Windows::UI::Color{255, 196, 43, 28} : winrt::Windows::UI::Color{255, 255, 153, 164}));
-            else t.ClearValue(XC::TextBlock::ForegroundProperty());
+            else if (auto v = value.get()) t.Foreground(v.Foreground());
         }
-        if (auto d = delay.get()) d.Visibility(loud ? X::Visibility::Visible : X::Visibility::Collapsed);
+        if (delay) delay.Visibility(loud ? X::Visibility::Visible : X::Visibility::Collapsed);
     }
 
     void Hint(bool cannot_boost) {
@@ -203,6 +205,9 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
     XC::TextBlock number, delay;
     number.FontSize(12);
     number.HorizontalAlignment(X::HorizontalAlignment::Right);
+    // Text made in code is black by default, even on a dark panel.
+    number.Foreground(v.Foreground());
+    delay.Foreground(v.Foreground());
     delay.FontSize(9);
     delay.Opacity(0.7);
     delay.Text(L"+50 ms");
@@ -230,7 +235,6 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
 
     row->native = native;
     row->icon = icon;
-    row->host = host;
     row->slider = s;
     row->value = v;
     row->number = number;
@@ -271,7 +275,8 @@ inline std::shared_ptr<Row> AttachRow(XC::Slider const& native, bool main) {
         });
     });
     host.Background(X::Media::SolidColorBrush(winrt::Windows::UI::Colors::Transparent()));
-    host.PointerWheelChanged([row](auto&&, X::Input::PointerRoutedEventArgs const& a) {
+    // Only for the main volume. In the mixer the wheel scrolls the list.
+    if (main) host.PointerWheelChanged([row](auto&&, X::Input::PointerRoutedEventArgs const& a) {
         Guard([&] {
             int d = a.GetCurrentPoint(nullptr).Properties().MouseWheelDelta();
             if (!d || row->percent < 0) return;

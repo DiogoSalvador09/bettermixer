@@ -56,7 +56,7 @@ This is an early version, tested on one PC.
 | **Below 1%** | The first part of every slider covers 0.01% to 1%, with a small mark at 1%. |
 | **Per app and whole PC** | Works on each app in the mixer and on the main volume in quick settings. |
 | **Type a number** | Click the percentage and enter a value such as `0.3`. |
-| **Fine steps** | The mouse wheel and arrow keys move in small steps that get finer as you go lower. |
+| **Fine steps** | The arrow keys move in small steps that get finer as you go lower. The mouse wheel does the same on the main volume. |
 | **Remembers each app** | An app gets its level back when it opens again. |
 | **Processes only what it must** | At 100% or below it only sets Windows' own volume. A boosted app shows **+50 ms**, the delay the boost adds. |
 | **Light** | About 3 MB of memory and close to no CPU while idle. See [Resource use](#resource-use). |
@@ -86,7 +86,7 @@ No administrator rights are needed. Nothing appears when it starts. Open the mix
 | Open the mixer | <kbd>Win</kbd> + <kbd>Ctrl</kbd> + <kbd>V</kbd>, then scroll to **Volume mixer** |
 | Change the main volume | <kbd>Win</kbd> + <kbd>A</kbd> |
 | Enter an exact level | Click the percentage, type, press <kbd>Enter</kbd>. <kbd>Esc</kbd> cancels. |
-| Move in small steps | Mouse wheel over a slider, or arrow keys when it is selected |
+| Move in small steps | Arrow keys when a slider is selected, or the mouse wheel over the main volume |
 
 | Range | Step |
 |---|---|
