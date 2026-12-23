@@ -1,9 +1,11 @@
 //! Answers the mixer add-on over a local pipe. One text line per request:
-//!   GET <tab> label            ->  LEVEL <tab> percent | NONE
-//!   SET <tab> percent <tab> label  ->  LEVEL <tab> percent | NONE
+//!   GET <tab> label            ->  LEVEL <tab> percent <tab> note | NONE
+//!   SET <tab> percent <tab> label  ->  LEVEL <tab> percent <tab> note | NONE
+//! The note is "boost", "cannot boost" or empty.
 use crate::levels::Levels;
 use crate::matching;
 use crate::sessions::{self, Session};
+use crate::volume::{MAX, Volumes};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::io::{FromRawHandle, IntoRawHandle, OwnedHandle};
@@ -21,23 +23,29 @@ use windows::core::{HSTRING, PWSTR, w};
 
 /// The mixer's process on Windows 11 22H2 and 23H2.
 const SHELL_PACKAGE: &str = "microsoft.windows.shellexperiencehost_cw5n1h2txyewy";
+const CLIENTS: u32 = 3;
 const MAX_LINE: u64 = 4096;
 /// Stands for the PC's main volume in place of an app's label.
 const MAIN: &str = "@main";
 
 fn percent(s: &str) -> Option<f64> {
-    s.parse::<f64>().ok().filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 100.0))
+    s.parse::<f64>().ok().filter(|p| p.is_finite()).map(|p| p.clamp(0.0, MAX))
 }
 
 pub struct Shared {
-    pub levels: Mutex<Levels>,
+    levels: Mutex<Levels>,
+    pub volumes: Mutex<Volumes>,
     save: Sender<()>,
 }
 
 impl Shared {
-    pub fn new() -> Arc<Shared> {
+    pub fn new(wake: Sender<()>) -> Arc<Shared> {
         let (save, asked) = channel();
-        let shared = Arc::new(Shared { levels: Mutex::new(Levels::open(Levels::default_path())), save });
+        let shared = Arc::new(Shared {
+            levels: Mutex::new(Levels::open(Levels::default_path())),
+            volumes: Mutex::new(Volumes::new(wake)),
+            save,
+        });
         let saver = Arc::downgrade(&shared);
         std::thread::spawn(move || {
             // Waits for a drag to pause, then writes once.
@@ -50,7 +58,11 @@ impl Shared {
         shared
     }
 
-    fn remember(&self, app: &str, percent: f64) {
+    pub fn level(&self, app: &str) -> Option<f64> {
+        self.levels.lock().unwrap().get(app)
+    }
+
+    pub fn remember(&self, app: &str, percent: f64) {
         if self.levels.lock().unwrap().set(app, percent) {
             let _ = self.save.send(());
         }
@@ -97,6 +109,10 @@ unsafe impl Send for Pipe {}
 
 impl Pipe {
     pub fn claim() -> Option<Pipe> {
+        Pipe::open(FILE_FLAG_FIRST_PIPE_INSTANCE)
+    }
+
+    fn open(extra: FILE_FLAGS_AND_ATTRIBUTES) -> Option<Pipe> {
         unsafe {
             let mut sd = PSECURITY_DESCRIPTOR::default();
             let rule = HSTRING::from(access_rule()?);
@@ -108,9 +124,9 @@ impl Pipe {
             };
             let h = CreateNamedPipeW(
                 w!(r"\\.\pipe\bettermixer"),
-                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_ACCESS_DUPLEX | extra,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                1,
+                CLIENTS,
                 4096,
                 4096,
                 0,
@@ -122,6 +138,17 @@ impl Pipe {
     }
 
     pub fn serve(self, shared: Arc<Shared>) {
+        // The panel keeps its connection, so others need places of their own.
+        for _ in 1..CLIENTS {
+            let shared = shared.clone();
+            if let Some(p) = Pipe::open(FILE_FLAGS_AND_ATTRIBUTES(0)) {
+                std::thread::spawn(move || p.answer(shared));
+            }
+        }
+        self.answer(shared)
+    }
+
+    fn answer(self, shared: Arc<Shared>) {
         sessions::init_com();
         let mut apps = Apps { shared, list: vec![], read: None };
         loop {
@@ -152,7 +179,7 @@ fn talk(file: &File, apps: &mut Apps) {
             return;
         }
         let reply = match apps.answer(line.trim_end_matches(['\r', '\n'])) {
-            Some(p) => format!("LEVEL\t{p:.6}\n"),
+            Some((p, note)) => format!("LEVEL\t{p:.6}\t{note}\n"),
             None => "NONE\n".to_string(),
         };
         let mut out = file;
@@ -169,13 +196,13 @@ struct Apps {
 }
 
 impl Apps {
-    fn answer(&mut self, line: &str) -> Option<f64> {
+    fn answer(&mut self, line: &str) -> Option<(f64, &'static str)> {
         let (verb, rest) = line.split_once('\t')?;
         if rest == MAIN || rest.ends_with("\t@main") {
             let v = sessions::main_volume()?;
             return match (verb, rest.split_once('\t')) {
-                ("GET", None) => sessions::main_percent(&v),
-                ("SET", Some((p, MAIN))) => sessions::set_main_percent(&v, percent(p)?),
+                ("GET", None) => sessions::main_percent(&v).map(|p| (p, "")),
+                ("SET", Some((p, MAIN))) => sessions::set_main_percent(&v, percent(p)?.min(100.0)).map(|p| (p, "")),
                 _ => None,
             };
         }
@@ -187,28 +214,33 @@ impl Apps {
         match verb {
             "GET" => {
                 let app = self.find(rest)?;
+                let note;
+                {
+                    let v = self.shared.volumes.lock().unwrap();
+                    if let Some(p) = v.boosted(&app) {
+                        return Some((p, "boost"));
+                    }
+                    note = if v.failed(&app) { "cannot boost" } else { "" };
+                }
                 let now = self.list.iter().find(|s| s.app == app)?.percent()?;
-                let chosen = self.shared.levels.lock().unwrap().get(&app);
+                let chosen = self.shared.level(&app);
                 // Changed somewhere else since we set it: that is the new choice.
                 if chosen.is_some_and(|p| (p - now).abs() > 0.004) {
                     self.shared.remember(&app, now);
                 }
-                Some(now)
+                Some((now, note))
             }
             "SET" => {
                 let (number, label) = rest.split_once('\t')?;
                 let percent = percent(number)?;
                 let app = self.find(label)?;
-                let mut any = false;
-                for s in self.list.iter().filter(|s| s.app == app) {
-                    any |= s.set_percent(percent);
-                }
-                if !any {
+                let now = self.shared.volumes.lock().unwrap().apply(&app, percent, &self.list);
+                let Some(now) = now else {
                     self.read = None;
                     return None;
-                }
-                self.shared.remember(&app, percent);
-                Some(percent)
+                };
+                self.shared.remember(&app, now);
+                Some((now, if now > 100.0 { "boost" } else { "" }))
             }
             _ => None,
         }

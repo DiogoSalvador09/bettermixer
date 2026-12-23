@@ -1,309 +1,198 @@
-//! Boost feasibility test. Plays quiet 19 kHz bursts from a child process at a
-//! low app volume, boosts them, and measures the result on the output device.
-//!   boosttest             full measurement
-//!   boosttest listen PID  peak level captured from a running app, nothing stored
-use std::collections::VecDeque;
-use std::mem::ManuallyDrop;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Mutex};
+//! Checks boosting end to end with a faint 19 kHz tone nobody hears. Uses its own
+//! settings folder. Close BetterMixer first, then run: boosttest
+use std::fs::File;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::*;
 use windows::Win32::Media::Audio::*;
-use windows::Win32::System::Com::StructuredStorage::*;
 use windows::Win32::System::Com::*;
-use windows::Win32::System::Threading::*;
-use windows::Win32::System::Variant::VT_BLOB;
-use windows::core::*;
 
-const HZ: f32 = 19000.0;
-const LOW: f32 = 0.1; // the app's own volume while boosted
-const WANT: f32 = 2.0; // 200%
-const TONE: f32 = 0.01;
+const LABEL: &str = "testtone (Mute app)";
 
-fn com() {
-    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+fn wait(ms: u64) {
+    std::thread::sleep(Duration::from_millis(ms));
 }
-fn device() -> Result<IMMDevice> {
+fn near(name: &str) -> PathBuf {
+    std::env::current_exe().unwrap().with_file_name(name)
+}
+fn home() -> PathBuf {
+    std::env::temp_dir().join("bettermixer-test")
+}
+fn app() -> Child {
+    let c = Command::new(near("bettermixer.exe")).env("LOCALAPPDATA", home()).spawn().unwrap();
+    wait(500);
+    c
+}
+fn tone(args: &[&str]) -> Child {
+    let c = Command::new(near("testtone.exe")).args(args).stdout(Stdio::piped()).spawn().unwrap();
+    wait(500);
+    c
+}
+/// Ends a tone and returns every volume it saw.
+fn seen(mut c: Child) -> Vec<String> {
+    let _ = c.kill();
+    BufReader::new(c.stdout.take().unwrap()).lines().map_while(Result::ok).collect()
+}
+fn ask(line: &str) -> String {
+    let mut f = File::options().read(true).write(true).open(r"\\.\pipe\bettermixer").expect("BetterMixer isn't running");
+    f.write_all(format!("{line}\t{LABEL}\n").as_bytes()).unwrap();
+    let mut s = String::new();
+    BufReader::new(f).read_line(&mut s).unwrap();
+    s.trim().replace('\t', " ")
+}
+
+/// Level of the tone in each millisecond of what the output plays.
+fn listen(ms: u64) -> Vec<f32> {
     unsafe {
-        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        en.GetDefaultAudioEndpoint(eRender, eMultimedia)
-    }
-}
-fn event() -> HANDLE {
-    unsafe { CreateEventW(None, false, false, None) }.unwrap()
-}
-
-/// The app being boosted: a 6 ms burst every half second.
-fn tone() -> Result<()> {
-    com();
-    unsafe {
-        let c: IAudioClient = device()?.Activate(CLSCTX_ALL, None)?;
-        let f = c.GetMixFormat()?;
+        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).unwrap();
+        let c: IAudioClient =
+            en.GetDefaultAudioEndpoint(eRender, eMultimedia).unwrap().Activate(CLSCTX_ALL, None).unwrap();
+        let f = c.GetMixFormat().unwrap();
         let (rate, ch) = ((*f).nSamplesPerSec as usize, (*f).nChannels as usize);
-        c.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 1_000_000, 0, f, None)?;
-        let v: ISimpleAudioVolume = c.GetService()?;
-        v.SetMasterVolume(LOW, std::ptr::null())?;
-        let size = c.GetBufferSize()?;
-        let r: IAudioRenderClient = c.GetService()?;
-        c.Start()?;
-        let mut n = 0usize;
-        loop {
-            let free = size - c.GetCurrentPadding()?;
-            if free > 0 {
-                let out = std::slice::from_raw_parts_mut(r.GetBuffer(free)? as *mut f32, free as usize * ch);
-                for fr in out.chunks_mut(ch) {
-                    let (i, len) = (n % (rate / 2), rate * 6 / 1000);
-                    let s = if i < len {
-                        let w = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / len as f32).cos();
-                        TONE * w * (std::f32::consts::TAU * HZ * i as f32 / rate as f32).sin()
-                    } else {
-                        0.0
-                    };
-                    fr.fill(0.0);
-                    fr[..ch.min(2)].fill(s);
-                    n += 1;
-                }
-                r.ReleaseBuffer(free, 0)?;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-}
-
-#[implement(IActivateAudioInterfaceCompletionHandler)]
-struct Done(Sender<()>);
-impl IActivateAudioInterfaceCompletionHandler_Impl for Done_Impl {
-    fn ActivateCompleted(&self, _: Ref<IActivateAudioInterfaceAsyncOperation>) -> Result<()> {
-        let _ = self.0.send(());
-        Ok(())
-    }
-}
-
-/// Captures one program and its children, and nothing else.
-fn process_capture(pid: u32, rate: u32, ready: HANDLE) -> Result<(IAudioClient, IAudioCaptureClient)> {
-    unsafe {
-        let mut p = AUDIOCLIENT_ACTIVATION_PARAMS {
-            ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
-            ..Default::default()
-        };
-        p.Anonymous.ProcessLoopbackParams = AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
-            TargetProcessId: pid,
-            ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
-        };
-        // Points at `p`, so it must not be freed as if COM had allocated it.
-        let mut v = ManuallyDrop::new(PROPVARIANT::default());
-        let inner = &mut *v.Anonymous.Anonymous;
-        inner.vt = VT_BLOB;
-        inner.Anonymous.blob = BLOB { cbSize: size_of_val(&p) as u32, pBlobData: &mut p as *mut _ as *mut u8 };
-        let (tx, rx) = channel();
-        let done: IActivateAudioInterfaceCompletionHandler = Done(tx).into();
-        let op = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&*v), &done)?;
-        rx.recv_timeout(Duration::from_secs(3)).map_err(|_| Error::from(E_FAIL))?;
-        let (mut hr, mut unk) = (S_OK, None);
-        op.GetActivateResult(&mut hr, &mut unk)?;
-        hr.ok()?;
-        let c: IAudioClient = unk.ok_or(Error::from(E_FAIL))?.cast()?;
-        let f = WAVEFORMATEX {
-            wFormatTag: 3, // float
-            nChannels: 2,
-            nSamplesPerSec: rate,
-            nAvgBytesPerSec: rate * 8,
-            nBlockAlign: 8,
-            wBitsPerSample: 32,
-            cbSize: 0,
-        };
-        let flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
-        c.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &f, None)?;
-        c.SetEventHandle(ready)?;
-        let g = c.GetService()?;
-        Ok((c, g))
-    }
-}
-
-/// Hands each captured block (interleaved, `ch` channels) to `f`.
-unsafe fn drain(g: &IAudioCaptureClient, ch: usize, mut f: impl FnMut(&[f32])) -> Result<()> {
-    unsafe {
-        while g.GetNextPacketSize()? > 0 {
-            let (mut p, mut n, mut flags) = (std::ptr::null_mut(), 0, 0);
-            g.GetBuffer(&mut p, &mut n, &mut flags, None, None)?;
-            if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
-                f(&vec![0.0; n as usize * ch]);
-            } else {
-                f(std::slice::from_raw_parts(p as *const f32, n as usize * ch));
-            }
-            g.ReleaseBuffer(n)?;
-        }
-    }
-    Ok(())
-}
-
-#[derive(Default)]
-struct Stats {
-    on: AtomicBool,
-    stop: AtomicBool,
-    gaps: AtomicU32,
-    period: AtomicU32,
-    block: AtomicU32,
-}
-
-fn boost(pid: u32, st: &Stats) -> Result<()> {
-    com();
-    unsafe {
-        let mut task = 0;
-        let _ = AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task);
-        let out: IAudioClient3 = device()?.Activate(CLSCTX_ALL, None)?;
-        let f = out.GetMixFormat()?;
-        let (rate, ch) = ((*f).nSamplesPerSec, (*f).nChannels as usize);
-        let (mut def, mut unit, mut min, mut max) = (0, 0, 0, 0);
-        out.GetSharedModeEnginePeriod(f, &mut def, &mut unit, &mut min, &mut max)?;
-        out.InitializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, min, f, None)?;
-        st.period.store(min, Relaxed);
-        let (eo, ei) = (event(), event());
-        out.SetEventHandle(eo)?;
-        let r: IAudioRenderClient = out.GetService()?;
-        let size = out.GetBufferSize()?;
-        let (cap, g) = process_capture(pid, rate, ei)?;
-        let mut q: VecDeque<f32> = VecDeque::new();
-        cap.Start()?;
-        let mut started = false;
-        while !st.stop.load(Relaxed) {
-            WaitForMultipleObjects(&[ei, eo], false, 200);
-            drain(&g, 2, |b| {
-                st.block.fetch_max(b.len() as u32 / 2, Relaxed);
-                q.extend(b.iter().map(|s| (s * WANT / LOW).clamp(-0.98, 0.98)))
-            })?;
-            let queued = out.GetCurrentPadding()?;
-            if started && queued == 0 && q.is_empty() {
-                st.gaps.fetch_add(1, Relaxed);
-            }
-            let n = (q.len() as u32 / 2).min(size - queued);
-            if n > 0 {
-                let b = std::slice::from_raw_parts_mut(r.GetBuffer(n)? as *mut f32, n as usize * ch);
-                for fr in b.chunks_mut(ch) {
-                    let (l, rr) = (q.pop_front().unwrap(), q.pop_front().unwrap());
-                    fr.fill(0.0);
-                    fr[0] = l;
-                    if ch > 1 {
-                        fr[1] = rr;
-                    }
-                }
-                r.ReleaseBuffer(n, 0)?;
-                if !started {
-                    out.Start()?;
-                    started = true;
-                    st.on.store(true, Relaxed);
-                }
-            }
-        }
-        cap.Stop()?;
-        out.Stop()
-    }
-}
-
-/// Loudness of the 19 kHz tone in every millisecond of what the device plays.
-fn monitor(time: Duration) -> Result<Vec<f32>> {
-    unsafe {
-        let c: IAudioClient = device()?.Activate(CLSCTX_ALL, None)?;
-        let f = c.GetMixFormat()?;
-        let (rate, ch) = ((*f).nSamplesPerSec as usize, (*f).nChannels as usize);
-        c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 5_000_000, 0, f, None)?;
-        let g: IAudioCaptureClient = c.GetService()?;
+        c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 5_000_000, 0, f, None).unwrap();
+        let g: IAudioCaptureClient = c.GetService().unwrap();
         let mut s: Vec<f32> = vec![];
-        c.Start()?;
-        let end = Instant::now() + time;
+        c.Start().unwrap();
+        let end = Instant::now() + Duration::from_millis(ms);
         while Instant::now() < end {
-            drain(&g, ch, |b| s.extend(b.chunks(ch).map(|x| x[0])))?;
-            std::thread::sleep(Duration::from_millis(10));
+            while g.GetNextPacketSize().unwrap() > 0 {
+                let (mut p, mut n, mut fl) = (std::ptr::null_mut(), 0, 0);
+                g.GetBuffer(&mut p, &mut n, &mut fl, None, None).unwrap();
+                if fl & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
+                    s.resize(s.len() + n as usize, 0.0);
+                } else {
+                    s.extend(std::slice::from_raw_parts(p as *const f32, n as usize * ch).chunks(ch).map(|x| x[0]));
+                }
+                g.ReleaseBuffer(n).unwrap();
+            }
+            wait(10);
         }
         let (hop, win) = (rate / 1000, rate * 3 / 1000);
-        Ok((0..(s.len().saturating_sub(win)) / hop)
+        (0..s.len().saturating_sub(win) / hop)
             .map(|i| {
                 let (mut re, mut im) = (0.0, 0.0);
                 for (k, x) in s[i * hop..i * hop + win].iter().enumerate() {
                     let w = 0.5 - 0.5 * (std::f32::consts::TAU * k as f32 / win as f32).cos();
-                    let a = std::f32::consts::TAU * HZ * k as f32 / rate as f32;
+                    let a = std::f32::consts::TAU * 19000.0 * k as f32 / rate as f32;
                     re += x * w * a.cos();
                     im += x * w * a.sin();
                 }
                 (re * re + im * im).sqrt() * 4.0 / win as f32
             })
-            .collect())
+            .collect()
     }
 }
-
-/// Local peaks above `least`, at least 8 ms apart: (millisecond, level).
-fn peaks(v: &[f32], least: f32) -> Vec<(usize, f32)> {
-    (8..v.len().saturating_sub(8))
-        .filter(|&i| v[i] > least && v[i - 8..i].iter().all(|x| *x < v[i]) && v[i + 1..=i + 8].iter().all(|x| *x <= v[i]))
-        .map(|i| (i, v[i]))
-        .collect()
-}
-
-fn median(mut v: Vec<f32>) -> f32 {
+fn median(v: &[f32]) -> f32 {
+    let mut v = v.to_vec();
     v.sort_by(f32::total_cmp);
     v.get(v.len() / 2).copied().unwrap_or(f32::NAN)
 }
 
-fn main() -> Result<()> {
-    let args: Vec<String> = std::env::args().collect();
-    match args.get(1).map(String::as_str) {
-        Some("tone") => return tone(),
-        Some("listen") => {
-            com();
-            let e = event();
-            let (c, g) = process_capture(args[2].parse().unwrap(), 48000, e)?;
-            let mut peak = 0f32;
-            unsafe { c.Start()? };
-            let end = Instant::now() + Duration::from_secs(2);
-            while Instant::now() < end {
-                unsafe {
-                    WaitForSingleObject(e, 100);
-                    drain(&g, 2, |b| peak = b.iter().fold(peak, |p, s| p.max(s.abs())))?;
-                }
-            }
-            println!("peak {:.1} dB", 20.0 * peak.max(1e-9).log10());
-            return Ok(());
-        }
-        _ => {}
+struct Report(u32);
+impl Report {
+    fn check(&mut self, ok: bool, what: String) {
+        println!("{} {what}", if ok { "ok  " } else { "FAIL" });
+        self.0 += !ok as u32;
     }
-    com();
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap()).arg("tone").spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(600));
-    let run = || -> Result<()> {
-        let quiet = monitor(Duration::from_secs(3))?;
-        let expect = TONE * LOW;
-        let orig = median(peaks(&quiet, expect * 0.4).iter().map(|p| p.1).collect());
-        println!("turned-down app alone: {:.1} dB (expected about {:.1})", 20.0 * orig.log10(), 20.0 * expect.log10());
-        let st = Arc::new(Stats::default());
-        let err = Arc::new(Mutex::new(None));
-        let (s2, e2, pid) = (st.clone(), err.clone(), child.id());
-        let t = std::thread::spawn(move || *e2.lock().unwrap() = boost(pid, &s2).err());
-        std::thread::sleep(Duration::from_millis(800));
-        if !st.on.load(Relaxed) {
-            println!("boost did not start: {:?}", err.lock().unwrap());
-            return Ok(());
+}
+
+fn main() {
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    let _ = std::fs::remove_dir_all(home());
+    let mut r = Report(0);
+    let marks = home().join("BetterMixer").join("boosted.json");
+    let marked = || std::fs::read_to_string(&marks).is_ok_and(|s| s.contains("testtone"));
+
+    // How loud 100% is, then each boosted level against it.
+    let mut main = app();
+    let t = tone(&["60", "steady"]);
+    ask("SET\t100");
+    wait(200);
+    let full = median(&listen(700));
+    for p in [150.0, 200.0, 300.0] {
+        let reply = ask(&format!("SET\t{p}"));
+        wait(500);
+        let v = listen(if p == 200.0 { 12000 } else { 700 });
+        let m = median(&v);
+        r.check((m / full - p / 100.0).abs() < p / 100.0 * 0.08, format!("{p}% plays {:.2}x as loud ({reply})", m / full));
+        if p == 200.0 {
+            let v = &v[50..];
+            let bad = v.iter().filter(|x| **x < m * 0.7 || **x > m * 1.4).count();
+            r.check(bad == 0, format!("steady for 12 s, broken for {bad} ms"));
         }
-        let v = monitor(Duration::from_secs(20))?;
-        st.stop.store(true, Relaxed);
-        let _ = t.join();
-        let all = peaks(&v, orig * 0.5);
-        let loud: Vec<_> = all.iter().filter(|p| p.1 > orig * 5.0).copied().collect();
-        let mut delays: Vec<f32> = loud
-            .iter()
-            .filter_map(|l| {
-                all.iter().filter(|p| p.0 < l.0 && l.0 - p.0 < 200 && p.1 < orig * 2.0).map(|p| (l.0 - p.0) as f32).next()
-            })
-            .collect();
-        delays.sort_by(f32::total_cmp);
-        let gain = median(loud.iter().map(|p| p.1).collect()) / orig;
-        println!("boosted bursts: {} of about 40, {:.2}x the turned-down level (wanted {:.2}x)", loud.len(), gain, WANT / LOW);
-        println!("added delay: median {} ms, range {:?} to {:?} ms", median(delays.clone()), delays.first(), delays.last());
-        println!("gaps {}, output period {} frames, capture block {} frames", st.gaps.load(Relaxed), st.period.load(Relaxed), st.block.load(Relaxed));
-        println!("error: {:?}", err.lock().unwrap());
-        Ok(())
-    };
-    let r = run();
-    let _ = child.kill();
-    r
+    }
+    r.check(marked(), "the way back is on disk while boosting".into());
+    ask("SET\t50");
+    wait(300);
+    let m = median(&listen(500)) / full;
+    r.check((m - 0.5).abs() < 0.05 && !marked(), format!("back to 50% plays {m:.2}x, mark removed"));
+
+    // Killed while boosting: the guard must give the volume back.
+    ask("SET\t80");
+    ask("SET\t200");
+    wait(400);
+    main.kill().unwrap();
+    let _ = main.wait();
+    let start = Instant::now();
+    wait(1000);
+    let m = median(&listen(400)) / full;
+    r.check((m - 0.8).abs() < 0.08, format!("killed while boosting: back at {m:.2}x (was 0.80x) within {} ms", start.elapsed().as_millis()));
+    // Started again: the chosen boost returns.
+    let mut main = app();
+    wait(500);
+    let m = median(&listen(400)) / full;
+    r.check((m - 2.0).abs() < 0.2, format!("started again: boost is back at {m:.2}x"));
+    println!("     volumes the app saw: {}", seen(t).join(" "));
+
+    // The app closes and opens again.
+    wait(500);
+    let t = tone(&["30", "steady"]);
+    wait(600);
+    let m = median(&listen(400)) / full;
+    r.check((m - 2.0).abs() < 0.2, format!("app reopened: boosted again at {m:.2}x"));
+    seen(t);
+
+    // The app turns itself up to full while boosted: must never blast.
+    wait(300);
+    let t = tone(&["30", "steady", "2.5"]);
+    wait(600);
+    let v = listen(3500);
+    let top = v.iter().copied().fold(0.0, f32::max) / full;
+    let end = median(&v[v.len() - 300..]) / full;
+    r.check(top < 3.2, format!("app turns itself up: loudest moment {top:.2}x, boost would allow 200x"));
+    r.check((end - 1.0).abs() < 0.1, format!("and its own choice wins: {end:.2}x ({})", ask("GET")));
+    seen(t);
+
+    // Added delay, from the faint original to the boosted copy.
+    let mut delays = vec![];
+    for _ in 0..4 {
+        let t = tone(&["30", "bursts"]);
+        ask("SET\t200");
+        wait(500);
+        let v = listen(2600);
+        let orig = full * 0.01;
+        let mut i = 200;
+        while i + 5 < v.len() {
+            if v[i] > full * 1.2 {
+                let p = (i..i + 5).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap();
+                let from = p - 90;
+                let first = (from..p - 15).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap();
+                if v[first] > orig * 0.4 && v[first] < orig * 3.0 {
+                    delays.push((p - first) as f32);
+                }
+                i = p + 100;
+            }
+            i += 1;
+        }
+        ask("SET\t100");
+        seen(t);
+    }
+    let most = delays.iter().copied().fold(0.0, f32::max);
+    r.check(delays.len() > 8 && most <= 60.0, format!("added delay {} to {most} ms over {} bursts", delays.iter().copied().fold(999.0, f32::min), delays.len()));
+
+    let _ = main.kill();
+    let _ = std::fs::remove_dir_all(home());
+    println!("{}", if r.0 == 0 { "boost: all passed" } else { "boost: FAILED" });
+    std::process::exit(r.0 as i32);
 }

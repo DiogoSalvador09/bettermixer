@@ -1,14 +1,15 @@
 //! Windows audio sessions: listing them, naming them, setting their volume.
 use crate::server::Shared;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, PROPERTYKEY};
-use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::SHLoadIndirectString;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -17,11 +18,15 @@ use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Ref, Result, implem
 pub const SYSTEM_SOUNDS: &str = "system-sounds";
 
 pub struct Session {
-    /// The program's path in lower case. All its sessions share one level.
+    /// The program's path, as made by `levels::app_key`. All its sessions share one level.
     pub app: String,
     pub names: Vec<String>,
+    pub pid: u32,
+    pub device: String,
+    pub active: bool,
+    pub volume: ISimpleAudioVolume,
+    pub meter: Option<IAudioMeterInformation>,
     instance: String,
-    volume: ISimpleAudioVolume,
 }
 
 impl Session {
@@ -164,6 +169,7 @@ pub fn scan() -> Vec<Session> {
     }
     let mut out = Vec::new();
     for d in devices(&en) {
+        let device = unsafe { take(d.GetId()) };
         let Ok(m) = (unsafe { d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) }) else { continue };
         for (c, volume) in list(&m) {
             unsafe {
@@ -177,23 +183,64 @@ pub fn scan() -> Vec<Session> {
                     };
                 }
                 names.push(shown);
+                let pid = c.GetProcessId().unwrap_or(0);
                 let app = if c.IsSystemSoundsSession().0 == 0 {
                     SYSTEM_SOUNDS.to_string()
                 } else {
-                    let Some(exe) = c.GetProcessId().ok().and_then(exe_of) else { continue };
+                    let Some(exe) = exe_of(pid) else { continue };
                     names.extend(description(&exe));
                     let file = std::path::Path::new(&exe);
                     names.extend(file.file_stem().map(|s| s.to_string_lossy().to_string()));
                     let key = exe.to_lowercase();
                     names.extend(titles.get(&key).into_iter().flatten().cloned());
-                    key
+                    crate::levels::app_key(&exe)
                 };
                 names.retain(|n| !n.is_empty());
-                out.push(Session { app, names, instance: take(c.GetSessionInstanceIdentifier()), volume });
+                out.push(Session {
+                    app,
+                    names,
+                    pid,
+                    device: device.clone(),
+                    active: c.GetState().is_ok_and(|s| s == AudioSessionStateActive),
+                    meter: volume.cast().ok(),
+                    volume,
+                    instance: take(c.GetSessionInstanceIdentifier()),
+                });
             }
         }
     }
     out
+}
+
+/// Each running program's parent.
+pub fn parents() -> HashMap<u32, u32> {
+    let mut map = HashMap::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return map };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snap, &mut e).is_ok();
+        while more {
+            map.insert(e.th32ProcessID, e.th32ParentProcessID);
+            more = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    map
+}
+
+pub fn has_ancestor(pid: u32, among: &HashSet<u32>, parents: &HashMap<u32, u32>) -> bool {
+    let mut p = pid;
+    // Bounded, because reused process numbers can form a loop.
+    for _ in 0..32 {
+        match parents.get(&p) {
+            Some(&up) if up != p && up != 0 => p = up,
+            _ => return false,
+        }
+        if among.contains(&p) && p != pid {
+            return true;
+        }
+    }
+    false
 }
 
 // ------------------------------------------- reapplying remembered levels ---
@@ -232,10 +279,9 @@ impl IMMNotificationClient_Impl for DeviceChange_Impl {
 
 /// Gives every newly opened app its remembered level. Sleeps until Windows
 /// reports a new session or device, so it costs nothing while idle.
-pub fn watch(shared: Arc<Shared>) {
+pub fn watch(shared: Arc<Shared>, tx: Sender<()>, rx: Receiver<()>) {
     init_com();
     let Some(en) = enumerator() else { return };
-    let (tx, rx) = channel();
     let device_events: IMMNotificationClient = DeviceChange(tx.clone()).into();
     let _ = unsafe { en.RegisterEndpointNotificationCallback(&device_events) };
     let session_events: IAudioSessionNotification = NewSession(tx).into();
@@ -261,9 +307,18 @@ pub fn watch(shared: Arc<Shared>) {
         }
         managers.retain(|id, _| present.contains(id));
         let now = scan();
-        for s in now.iter().filter(|s| !seen.contains(&s.instance)) {
-            if let Some(p) = shared.levels.lock().unwrap().get(&s.app) {
-                s.set_percent(p);
+        {
+            let mut volumes = shared.volumes.lock().unwrap();
+            for (app, level) in volumes.tidy(&now) {
+                shared.remember(&app, level);
+            }
+            // Left turned down by a crash and not meant to be boosted again.
+            volumes.restore(&now, |app| shared.level(app).is_some_and(|p| p > 100.0));
+            let new: BTreeSet<&str> = now.iter().filter(|s| !seen.contains(&s.instance)).map(|s| s.app.as_str()).collect();
+            for app in new {
+                if let Some(p) = shared.level(app) {
+                    volumes.apply(app, p, &now);
+                }
             }
         }
         seen = now.into_iter().map(|s| s.instance).collect();
