@@ -162,6 +162,7 @@ Measured on one Windows 11 23H2 PC with seven apps in the mixer. CPU is a share 
 - How low the main volume really goes depends on the sound device. One device used in testing barely got quieter below 0.5%. App sliders don't have this limit.
 - A boosted app plays about 50 ms late. You are unlikely to notice it in videos, but avoid boosting a fast-paced game.
 - Boosted sound had two breaks of 5 to 10 ms in about six minutes of testing. The cause isn't known yet.
+- Extremely quiet moments may drop out while an app is boosted, because Windows can turn them into silence.
 - System sounds and the main volume can't be boosted.
 - If a boosted app is opened while BetterMixer isn't running, it can start at 1%. Start BetterMixer, or raise the app in the mixer.
 - Recording software that captures a boosted app directly gets the turned-down sound.

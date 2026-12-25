@@ -21,6 +21,10 @@ use windows::core::*;
 /// which plays about 50 ms ahead of the boosted copy, isn't heard.
 pub const LOW: f32 = 0.01;
 
+/// A program playing at least this loud must be heard in the capture. Below it,
+/// Windows may hand over pure silence once the program is turned down to LOW.
+const CLEAR: f32 = 0.02;
+
 /// A session's volume and level meter. The audio objects may be used from any
 /// of our threads, because all of them share one COM apartment.
 #[derive(Clone)]
@@ -94,6 +98,12 @@ impl Drop for Handle {
         let _ = unsafe { CloseHandle(self.0) };
     }
 }
+struct Format(*mut WAVEFORMATEX);
+impl Drop for Format {
+    fn drop(&mut self) {
+        unsafe { CoTaskMemFree(Some(self.0 as _)) };
+    }
+}
 fn event() -> Result<Handle> {
     unsafe { CreateEventW(None, false, false, None) }.map(Handle)
 }
@@ -107,8 +117,10 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Done_Impl {
     }
 }
 
-/// Captures one program and its children, and nothing else.
-fn capture(pid: u32, rate: u32, ready: &Handle) -> Result<(IAudioClient, IAudioCaptureClient)> {
+/// Captures one program and its children, and nothing else. `f` must be the
+/// output's own format: asked for stereo from a 7.1 output, Windows mixes the
+/// channels down and hands over sound almost 5 times too quiet.
+fn capture(pid: u32, f: *const WAVEFORMATEX, ready: &Handle) -> Result<(IAudioClient, IAudioCaptureClient)> {
     unsafe {
         let mut p = AUDIOCLIENT_ACTIVATION_PARAMS {
             ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
@@ -131,18 +143,9 @@ fn capture(pid: u32, rate: u32, ready: &Handle) -> Result<(IAudioClient, IAudioC
         op.GetActivateResult(&mut hr, &mut unk)?;
         hr.ok()?;
         let c: IAudioClient = unk.ok_or(Error::from(E_FAIL))?.cast()?;
-        let f = WAVEFORMATEX {
-            wFormatTag: 3, // 32-bit float
-            nChannels: 2,
-            nSamplesPerSec: rate,
-            nAvgBytesPerSec: rate * 8,
-            nBlockAlign: 8,
-            wBitsPerSample: 32,
-            cbSize: 0,
-        };
         let flags =
             AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
-        c.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &f, None)?;
+        c.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, f, None)?;
         c.SetEventHandle(ready.0)?;
         let g = c.GetService()?;
         Ok((c, g))
@@ -156,13 +159,21 @@ fn run(pid: u32, device: &str, st: &State) -> Result<Option<End>> {
         let _ = AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task);
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let out: IAudioClient = en.GetDevice(&HSTRING::from(device))?.Activate(CLSCTX_ALL, None)?;
-        let f = out.GetMixFormat()?;
+        // The captured sound already went through the driver's effects for apps.
+        // Going through them again can make it quieter. Not every device offers this.
+        if let Ok(c) = out.cast::<IAudioClient2>() {
+            let _ = c.SetClientProperties(&AudioClientProperties {
+                cbSize: size_of::<AudioClientProperties>() as u32,
+                Options: AUDCLNT_STREAMOPTIONS_RAW,
+                ..Default::default()
+            });
+        }
+        let format = Format(out.GetMixFormat()?);
+        let f = format.0;
         let (rate, ch) = ((*f).nSamplesPerSec, (*f).nChannels as usize);
         // Our own stream stays out of the mixer.
         let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_NOPERSIST | AUDCLNT_SESSIONFLAGS_DISPLAY_HIDE;
-        let made = out.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, f, None);
-        CoTaskMemFree(Some(f as _));
-        made?;
+        out.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, f, None)?;
         let (eo, ei) = (event()?, event()?);
         out.SetEventHandle(eo.0)?;
         let render: IAudioRenderClient = out.GetService()?;
@@ -170,10 +181,10 @@ fn run(pid: u32, device: &str, st: &State) -> Result<Option<End>> {
         // The program was just turned down. Skip what it played before that, or
         // the first moment would be amplified from full volume.
         std::thread::sleep(Duration::from_millis(60));
-        let (cap, grab) = capture(pid, rate, &ei)?;
+        let (cap, grab) = capture(pid, f, &ei)?;
         cap.Start()?;
-        let most = rate as usize / 50 * 2; // 20 ms of stereo waiting at most
-        let mut limiter = Limiter::new();
+        let most = rate as usize / 50 * ch; // 20 ms waiting at most
+        let mut limiter = Limiter::new(ch);
         let mut q: VecDeque<f32> = VecDeque::new();
         let mut gain = 0.0;
         let mut silent = 0;
@@ -200,16 +211,16 @@ fn run(pid: u32, device: &str, st: &State) -> Result<Option<End>> {
                 let from = if result == Some(End::Overridden) { 0.0 } else { gain };
                 let zeros;
                 let block = if fl & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
-                    zeros = vec![0f32; n as usize * 2];
+                    zeros = vec![0f32; n as usize * ch];
                     &zeros[..]
                 } else {
-                    std::slice::from_raw_parts(p as *const f32, n as usize * 2)
+                    std::slice::from_raw_parts(p as *const f32, n as usize * ch)
                 };
                 let heard = block.iter().any(|s| *s != 0.0);
-                limiter.process(block, from, to, |l, r| q.extend([l, r]));
+                limiter.process(block, from, to, |s| q.push_back(s));
                 gain = to;
                 grab.ReleaseBuffer(n)?;
-                let plays = watched.iter().any(|w| w.1.as_ref().is_some_and(|m| m.GetPeakValue().is_ok_and(|p| p > 1e-6)));
+                let plays = watched.iter().any(|w| w.1.as_ref().is_some_and(|m| m.GetPeakValue().is_ok_and(|p| p > CLEAR)));
                 silent = if heard || !plays { 0 } else { silent + 1 };
             }
             if silent > 200 {
@@ -217,21 +228,12 @@ fn run(pid: u32, device: &str, st: &State) -> Result<Option<End>> {
             }
             let queued = out.GetCurrentPadding()?;
             if q.len() > most {
-                q.drain(..(q.len() - most) & !1);
+                q.drain(..(q.len() - most).next_multiple_of(ch));
             }
-            let n = (q.len() as u32 / 2).min(size - queued);
+            let n = ((q.len() / ch) as u32).min(size - queued);
             if n > 0 {
                 let b = std::slice::from_raw_parts_mut(render.GetBuffer(n)? as *mut f32, n as usize * ch);
-                for fr in b.chunks_mut(ch) {
-                    let (l, r) = (q.pop_front().unwrap_or(0.0), q.pop_front().unwrap_or(0.0));
-                    fr.fill(0.0);
-                    if ch > 1 {
-                        fr[0] = l;
-                        fr[1] = r;
-                    } else {
-                        fr[0] = (l + r) / 2.0;
-                    }
-                }
+                b.iter_mut().zip(q.drain(..n as usize * ch)).for_each(|(b, s)| *b = s);
                 render.ReleaseBuffer(n, 0)?;
                 if !playing {
                     out.Start()?;
